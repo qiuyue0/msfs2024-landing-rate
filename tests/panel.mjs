@@ -1,0 +1,513 @@
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { strict as assert } from 'node:assert';
+import { join } from 'node:path';
+import { PreviewDrag } from './drag.mjs';
+const require=createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const out=fileURLToPath(new URL('../build/screens/',import.meta.url));
+mkdirSync(out,{recursive:true});
+const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome',headless:true});
+const errors=[];
+try {
+    const page=await browser.newPage({viewport:{width:900,height:892},reducedMotion:'reduce'});
+    page.on('pageerror',e=>{console.error(e);errors.push(e.message);});
+    page.on('console',m=>{if(m.type()==='error') console.error(m.text());});
+    const locate=selector=>page.locator(selector);
+    const click=selector=>locate(selector).click();
+    async function checkNavigation(interceptClick) {
+        // Exercise the real hit areas without a detour through FLARE. In one
+        // host, consume the synthesized click while a profile is showing.
+        await page.evaluate(intercept=>{
+            if (intercept) {
+                window.blockClick=e=>{
+                    if (e.target.closest('.thr-tabs,.thr-scale') && !document.querySelector('#thr-chart').hidden)
+                        e.stopImmediatePropagation();
+                };
+                document.addEventListener('click',window.blockClick,true);
+            }
+            window.previousText=CanvasRenderingContext2D.prototype.fillText;
+            CanvasRenderingContext2D.prototype.fillText=function(label,x,y,...rest) {
+                if (this.canvas.id==='thr-canvas') {
+                    if (this.textAlign==='left' && y===13) window.plotText=[];
+                    if (window.plotText) window.plotText.push({label,x,y,align:this.textAlign,color:this.fillStyle});
+                }
+                return window.previousText.call(this,label,x,y,...rest);
+            };
+        },interceptClick);
+        const step=async(selector,view,range)=>{
+            const box=await locate(selector).boundingBox();
+            assert.ok(box,selector+' is not visible');
+            await page.evaluate(()=>{
+                window.previousSurface=document.querySelector('#thr-canvas');
+                window.plotText=[];
+            });
+            await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+            await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+            const result=await page.evaluate(()=>{
+                const el=s=>document.querySelector(s);
+                const marks=window.plotText||[];
+                const yMax=Math.max(...marks.map(v=>v.y));
+                const c=el('#thr-canvas');
+                return {view:el('[aria-selected=true]').getAttribute('data-view'),
+                    replaced:!window.previousSurface.isConnected && c!==window.previousSurface &&
+                        c.parentElement===el('#thr-plot') && el('#thr-plot').querySelectorAll('canvas').length===1,
+                    profile:c.getAttribute('data-profile'),
+                    range:el('.thr-scale [aria-pressed=true]').textContent,
+                    title:el('#thr-chart-title').textContent,readout:el('#thr-readout').textContent,
+                    first:marks[0]?.label,axis:marks.filter(t=>t.y===yMax).map(t=>t.label),
+                    planEnd:marks.filter(t=>t.y<yMax && t.align==='center').at(-1)?.label};
+            });
+            const app=view==='approach';
+            assert.equal(result.view,view,selector+' did not switch profiles');
+            assert.equal(result.range,range,selector+' did not switch range');
+            assert.ok(result.replaced,'Coherent must not retain a same-size texture from the previous graph');
+            assert.equal(result.profile,{'8 NM':'approach-8','2 NM':'approach-2',
+                'Full RWY':'runway-full','TD zone':'runway-zone'}[range]);
+            assert.match(result.title,app?/THR elev/:/RWY/);
+            assert.match(result.readout,app?/To THR/:/Pos\./);
+            assert.match(result.first,app?/^Ht/:/^Plan/);
+            assert.equal(result.axis.at(-1),app?'NM':'ft');
+            if (app) assert.equal(result.axis[0],range==='8 NM'?'8':'2');
+            else {
+                assert.equal(result.planEnd,range==='Full RWY'?'10,827':'3,000','Only the plan changes range');
+                assert.equal(result.axis.at(-2),'2,000','Both lower plots include the short AGL tail');
+            }
+        };
+        await step('[data-view=approach]','approach','8 NM');
+        await step('#thr-close','approach','2 NM');
+        await step('#thr-full','approach','8 NM');
+        await step('#thr-close','approach','2 NM');
+        await step('[data-view=runway]','runway','TD zone');
+        await step('#thr-full','runway','Full RWY');
+        await step('#thr-close','runway','TD zone');
+        await step('#thr-full','runway','Full RWY');
+        await step('[data-view=approach]','approach','2 NM');
+        await step('#thr-full','approach','8 NM');
+        await step('[data-view=runway]','runway','Full RWY');
+        await step('#thr-close','runway','TD zone');
+        const ticks=await page.evaluate(()=>{
+            document.removeEventListener('click',window.blockClick,true);
+            CanvasRenderingContext2D.prototype.fillText=window.previousText;
+            const top=window.plotText.find(t=>t.label==='THR → TD').y;
+            return window.plotText.filter(t=>t.y>top && t.align!=='center' && t.label!=='ft');
+        });
+        const axis=(anchor,color)=>ticks.filter(t=>t.align===anchor && t.color===color).sort((a,b)=>a.y-b.y);
+        const vs=axis('right','#ffd18b'), agl=axis('left','#80ccff');
+        assert.deepEqual(vs.map(t=>t.label),['−600','−400','−200','0'],'Sink decreases down the left axis');
+        assert.deepEqual(agl.map(t=>t.label),['60','40','20','0'],'AGL on the right');
+        assert.equal(vs.at(-1).y,agl.at(-1).y,'On a descent the two zeroes align');
+        console.log('Direct profile / range switches passed, click intercepted:',interceptClick);
+    }
+    // The lower plot, including the locked cursor, must not move by a single
+    // pixel when switching the plan range. Check actual paint, not just state.
+    async function checkFixedProfile() {
+        const compare=save=>page.evaluate(save=>{
+            const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+            const c=g.canvas, y=Math.floor((g.lowerStart-8)*g.scale*c.height/c.clientHeight);
+            const data=c.getContext('2d').getImageData(0,y,c.width,c.height-y).data;
+            if (save) window.savedProfile=data;
+            const same=data.length===window.savedProfile.length && data.every((v,i)=>v===window.savedProfile[i]);
+            return {same,time:g.points[g.selected].t,locked:g.locked,plan:g.max};
+        },save);
+        const start=await compare(true);
+        assert.equal(start.locked,true);
+        for (const id of ['#thr-close','#thr-full']) {
+            await click(id);
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+            const next=await compare(false);
+            assert.equal(next.plan,id==='#thr-full'?10827:3000);
+            assert.equal(next.locked,true);
+            assert.equal(next.time,start.time);
+            assert.ok(next.same,'Changing plan range must not alter the lower profile');
+        }
+        await page.evaluate(()=>{delete window.savedProfile;});
+    }
+    async function checkSignedScale(bounced) {
+        const axes=await page.evaluate(()=>{
+            const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+            const ctx=CanvasRenderingContext2D.prototype, fill=ctx.fillText;
+            const r=g.record, zoom=g.zoom, labels=[];
+            ctx.fillText=function(value,x,y) {
+                if (this.canvas===g.canvas && this.fillStyle==='#ffd18b' && this.textAlign==='right') labels.push({value,y});
+                return fill.call(this,value,x,y);
+            };
+            const ticks=record=>{
+                labels.length=0;
+                g.set(record,'runway',zoom);
+                g.draw();
+                return labels.sort((a,b)=>a.y-b.y).map(t=>Number(t.value.replace('−','-').replace(',','')));
+            };
+            try {
+                const normal=ticks(r);
+                const last=r.touches.at(-1).t;
+                // A climb after final contact must not open a positive band.
+                // A climb BEFORE touchdown must, even with zero bounces.
+                const path=r.path.map(p=>({...p,vs:p.t>last?1200:-Math.abs(p.vs)}));
+                const descent=ticks({...r,path});
+                const i=path.findIndex(p=>p.s>50 && p.t<0);
+                path[i].vs=1;
+                const positive=ticks({...r,path});
+                return {normal,descent,positive};
+            } finally {
+                ctx.fillText=fill;
+                g.set(r,'runway',zoom);
+                g.draw();
+            }
+        });
+        for (const ticks of Object.values(axes)) {
+            assert.ok(ticks[0]<0 && ticks.includes(0) && ticks.every((n,i)=>!i || n>ticks[i-1]));
+        }
+        assert.equal(axes.normal.at(-1)>0,bounced);
+        assert.equal(axes.descent.at(-1),0,'No positive band for rollout or bounce count alone');
+        assert.ok(axes.positive.at(-1)>0,'A real positive sample needs space below zero');
+    }
+    async function checkTail(expectedEnd) {
+        const result=await page.evaluate(()=>{
+            const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+            const c=g.canvas, ctx=c.getContext('2d');
+            const last=g.airPoints.at(-1), scale=g.scale*c.width/c.clientWidth;
+            const x=Math.ceil((g.airX(last)+10)*scale), end=Math.floor((g.airX({s:g.airMax})-3)*scale);
+            const y=Math.round(c.height-30*scale), top=Math.round((g.lowerStart+28)*scale);
+            const pixels=ctx.getImageData(x,top,end-x,y-top+2).data;
+            let blue=0,orange=0;
+            for (let j=0;j<pixels.length;j+=4) {
+                if (pixels[j+3]<110) continue;
+                if (pixels[j+2]-pixels[j]>70) ++blue;
+                if (pixels[j]-pixels[j+2]>70) ++orange;
+            }
+            return {lastS:last.s,stop:g.airMax,ratio:last.s/g.airMax,blue,orange,
+                hasGround:g.heightPoints.some(p=>p.t>last.t && p.s<=g.airMax && p.h===0),
+                finalContact:last.t===g.record.touches.at(-1).t};
+        });
+        assert.equal(result.stop,expectedEnd);
+        assert.ok(result.ratio>.81 && result.ratio<.89 && result.finalContact && result.hasGround);
+        assert.ok(result.blue>20,'AGL must extend beyond TD');
+        assert.equal(result.orange,0,'V/S must stop at the final touchdown');
+    }
+    async function capture(name,width,height) {
+        if(width) await page.setViewportSize({width,height});
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+        await page.screenshot({path:join(out,name+'.png')});
+        const state=await page.evaluate(()=>{
+            const main=document.querySelector('.thr-main'), body=document.querySelector('#thr');
+            return {width:body.clientWidth, content:main.scrollWidth, main:main.clientHeight, scroll:main.scrollHeight,
+                    plot:document.querySelector('#thr-canvas').clientHeight};
+        });
+        console.log(name,state);
+        assert.ok(state.content <= state.width+1,'Main content too wide: '+name);
+    }
+    page.setDefaultTimeout(4500);
+    await page.goto(new URL('../dist/Threshold-Preview.html',import.meta.url).href);
+    await locate('.thr-card-values').waitFor();
+    // Prevent Chromium changing raster backends halfway through the pixel comparisons.
+    await page.evaluate(()=>{
+        const get=HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext=function(type,options){
+            if (this.id==='thr-canvas' && type==='2d') options={...options,willReadFrequently:true};
+            return get.call(this,type,options);
+        };
+    });
+    await capture('card',600,366);
+    assert.deepEqual(await locate('.thr-line span').allTextContents(),['REL V/S','ABS V/S','G FORCE','BOUNCES']);
+    assert.match(await locate('.thr-line-normal').innerText(),/−216/);
+    assert.match(await locate('.thr-line-vertical').innerText(),/−139/);
+    assert.match(await locate('#thr-summary').innerText(),/1\.27/);
+    assert.equal(await locate('.thr-line').count(),4);
+    assert.match(await locate('#thr-summary').innerText(),/BOUNCES/);
+    assert.equal(await locate('.thr-main').isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.querySelector('ingamepanel-threshold-lr').link.panel.record),null);
+    assert.ok((await locate('ingame-ui').boundingBox()).height<=210);
+    await click('#thr-exit');
+    assert.equal(await locate('ingame-ui').isVisible(),false);
+    await click('#demo-open');
+    await locate('#thr-summary').waitFor();
+    await capture('card-mini',306,334);
+    await page.setViewportSize({width:900,height:985});
+    await click('#thr-toggle');
+    await locate('#thr-metrics .thr-field').first().waitFor();
+    assert.match(await locate('#thr-metrics').innerText(),/−216/);
+    assert.deepEqual(await locate('#thr-metrics .thr-label').allTextContents(),['REL V/S','ABS V/S','G FORCE']);
+    const fieldNotes=()=>locate('#thr-metrics .thr-field').evaluateAll(nodes=>
+        nodes.map(n=>n.querySelector('.thr-extra')?.textContent||null));
+    assert.deepEqual(await fieldNotes(),['Slope +0.60%',null,'0 bounces']);
+    const variations=await page.evaluate(()=>{
+        const panel=document.querySelector('ingamepanel-threshold-lr').link.panel;
+        const original=panel.record;
+        try {
+            return [-.8,0,undefined].map(slopePct=>{
+                panel.display({...original,slopePct});
+                const cols=Array.from(document.querySelectorAll('#thr-metrics .thr-field'));
+                const tops=cols.map(col=>col.querySelector('.thr-value').getBoundingClientRect().top);
+                return [cols[0].querySelector('.thr-extra')?.textContent||null, Math.max(...tops)-Math.min(...tops)];
+            });
+        } finally { panel.display(original); }
+    });
+    assert.deepEqual(variations,[['Slope −0.80%',0],['Slope 0.00%',0],[null,0]]);
+    assert.match(await locate('#thr-td').innerText(),/SLIP/);
+    assert.match(await locate('#thr-td').innerText(),/131 kt/);
+    assert.match(await locate('#thr-metrics').innerText(),/−139/);
+    assert.match(await locate('#thr-metrics').innerText(),/1\.27/);
+    assert.match(await locate('#thr-readout').innerText(),/ABS V\/S\s+−139 fpm/);
+    await capture('runway');
+    const grip=locate('#thr-grip');
+    const size=(await locate('ingame-ui').boundingBox()).height;
+    await grip.press('ArrowUp');
+    assert.equal((await locate('ingame-ui').boundingBox()).height,size-30);
+    await grip.press('ArrowDown');
+    await click('#thr-toggle');
+    assert.ok((await locate('ingame-ui').boundingBox()).height<=210);
+    await click('#thr-toggle');
+    await click('#thr-full');
+    await capture('full',760,795);
+    await checkTail(2000);
+    const plot=locate('#thr-plot');
+    const initial=await plot.getAttribute('aria-valuenow');
+    await plot.press('ArrowRight');
+    await page.waitForFunction(i=>document.querySelector('#thr-plot').getAttribute('aria-valuenow')!==i,initial);
+    await click('#thr-reset');
+    await page.waitForFunction(i=>document.querySelector('#thr-plot').getAttribute('aria-valuenow')===i,initial);
+    // Identical pointer X means very different distances on Full RWY.
+    // Move between the plan and the THR -> TD profile and read each scale.
+    const rect=await plot.boundingBox();
+    const inspect=async(y,lo,hi)=>{
+        await page.mouse.move(rect.x+rect.width/2,rect.y+y*rect.height);
+        await page.waitForFunction(([lo,hi])=>{
+            const pos=Number(document.querySelector('#thr-readout b').innerText.replace(/[^0-9]/g,''));
+            return pos>=lo && pos<=hi;
+        },[lo,hi]);
+    };
+    await inspect(.78,955,1020);
+    await inspect(.20,5150,5500);
+    await inspect(.78,955,1020);
+    await page.mouse.click(rect.x+rect.width/2,rect.y+.78*rect.height);
+    await checkFixedProfile();
+    await checkSignedScale(false);
+    await click('#thr-reset');
+    await click('[data-view=approach]');
+    await capture('approach');
+    await click('#thr-close');
+    assert.equal(await locate('#thr-close').getAttribute('aria-pressed'),'true');
+    await click('[data-view=flare]');
+    await capture('flare',830,890);
+    await click('#thr-history');
+    await capture('history');
+    await click('[data-id="2"]');
+    await page.waitForFunction(()=>document.querySelector('#thr-kind').innerText==='Go-around');
+    assert.equal(await locate('#thr-runway').textContent(),'18R');
+    assert.doesNotMatch(await locate('#thr-metrics').innerText(),/−216/);
+    await click('[data-view=runway]');
+    await capture('go-around');
+    await click('#thr-history');
+    await click('[data-id="1"]');
+    await page.waitForFunction(()=>document.querySelector('#thr-runway').innerText==='36L');
+    assert.equal(await locate('.thr-contact button').count(),2);
+    await click('.thr-contact button:nth-child(2)');
+    await page.waitForFunction(()=>document.querySelector('#thr-readout').innerText.includes('−691 fpm'));
+    assert.match(await locate('.thr-contact button:nth-child(2)').innerText(),/#2 −345 \/ −691 fpm 1\.46 G/);
+    assert.match(await locate('#thr-metrics').innerText(),/−284/,'The first contact stays in the headline');
+    const bounced=await page.evaluate(()=>{
+        const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+        return {last:g.airPoints.at(-1).s,first:g.airPoints.some(p=>p.t===0 && p.h===0),
+            rebound:g.airPoints.some(p=>p.t>0 && p.h>5),end:g.airPoints.at(-1).t,
+            plan:g.points.at(-1).t};
+    });
+    assert.equal(Math.round(bounced.last),1768);
+    assert.ok(bounced.first && bounced.rebound && bounced.end===2 && bounced.plan>2);
+    await checkTail(2100);
+    await checkFixedProfile();
+    await checkSignedScale(true);
+    await capture('bounce');
+    await click('#thr-settings');
+    await click('#thr-popup');
+    assert.equal(await locate('#thr-popup').getAttribute('aria-checked'),'false');
+    await click('[data-hz="15"]');
+    await click('#thr-plus');
+    await capture('settings');
+    await click('#thr-apply');
+    await page.waitForFunction(()=>document.querySelector('#thr-hz').innerText==='16 Hz');
+    assert.equal(await page.evaluate(()=>sampleState.popup),false);
+    await click('#thr-history');
+    await click('.thr-follow');
+    await page.waitForFunction(()=>document.querySelector('#thr-runway').innerText==='18R');
+    await click('#thr-close');
+    await capture('narrow',465,802);
+    await capture('small',375,785);
+    await click('[data-view=approach]');
+    await capture('small-approach');
+    await click('[data-view=flare]');
+    await capture('small-flare');
+    await click('[data-view=runway]');
+    await capture('landscape',844,410);
+    await capture('medium',560,787);
+    await capture('minimum',300,685);
+    await page.evaluate(()=>{sampleState.list=[];sampleState.phase='ready';});
+    await locate('#thr-wait').waitFor();
+    await capture('standby',600,720);
+    // Exercise both actual packaged documents, not only the preview. Stub
+    // only the host view lifecycle and its two listeners. All responses come
+    // from the WASM demo above; no browser-side rate calculation is involved.
+    await page.reload();
+    await locate('.thr-card-values').waitFor();
+    const payload=await page.evaluate(()=>({state:sampleState,pages:sampleEvents}));
+    const base=new URL('../dist/qiuyue-msfs2024-landing-rate/html_ui/InGamePanels/ThresholdLR/',import.meta.url);
+    const read=name=>readFileSync(new URL(name,base),'utf8');
+    await page.setViewportSize({width:2560,height:1600});
+    await page.clock.install();
+    const stub=({state,pages})=>{
+        window.sent=[];
+        window.rect=[];
+        window.viewportScreenHeight=1600;
+        window.screenHeight=1600;
+        window.virtualHeight=194;
+        window.TemplateElement=class extends HTMLElement { connectedCallback(){} disconnectedCallback(){} };
+        window.checkAutoload=()=>{};
+        window.Coherent={trigger(...args){window.rect.push(args);}};
+        window.RegisterToolBarListener=()=>({
+            onPanelActiveChange(f){window.toolbarActive=f;},unregister(){}
+        });
+        window.RegisterCommBusListener=connected=>{window.connectBus=connected; return {
+            on(event,cb){window[event]=cb;},unregister(){},
+            callWasm(event,cmd){
+                window.sent.push(cmd);
+                let response=[];
+                if (cmd==='state') response=[state];
+                if (cmd.startsWith('get ')) {
+                    response=pages[cmd.split(' ')[1]].slice().reverse();
+                    response.unshift(response[0]);  // out of order and a duplicate
+                }
+                response.forEach(p=>setTimeout(()=>window.THRESHOLD_LR_RESPONSE_V1(JSON.stringify(p)),1));
+            }
+        };};
+        customElements.define('ingame-ui',class extends HTMLElement{
+            sendRect(){
+                const box=this.getBoundingClientRect();
+                window.virtualHeight=box.height;
+                window.rect.push(['size',box.width,box.height]);
+            }
+            closePanel(){window.calledClose=true;}
+        });
+    };
+    for(const auto of [true,false]) {
+        const html=read(auto?'ThresholdLRNotice.html':'ThresholdLR.html');
+        const body=html.match(/<ingamepanel-threshold-lr[\s\S]*<\/ingamepanel-threshold-lr>/)[0];
+        const files=Array.from(html.matchAll(/<script src="\.\/([^"]+)"/g),m=>m[1]);
+        assert.equal(files.length,5);
+        await page.goto('about:blank');
+        await page.setContent('<!DOCTYPE html><html><head><style>body{margin:0;background:#a7c2da} ingame-ui {display:flex;width:50vh;position:absolute;top:3vh;left:0;flex-direction:column} .panelInvisible{display:none}'+
+            read('panel.css')+'</style></head><body>'+body+'</body></html>');
+        await page.evaluate(stub,payload);
+        await page.addScriptTag({content:'window.DragDropHandler='+PreviewDrag.toString()+';'});
+        for (const file of files) await page.addScriptTag({content:read(file)});
+        assert.deepEqual(await page.evaluate(()=>window.sent),[],'no handshake before view registration');
+        await page.evaluate(()=>window.connectBus());
+        if(auto) {
+            assert.deepEqual(await page.evaluate(()=>window.sent),['popup-ready']);
+            assert.equal(await locate('ingame-ui').isVisible(),false);
+            const popup=()=>page.evaluate(s=>window.THRESHOLD_LR_LANDING_V1(JSON.stringify(s)),payload.state.list[0]);
+            await popup();
+            await locate('#thr-summary').waitFor();
+            assert.match(await locate('#thr-summary').innerText(),/−216/);
+            assert.equal(await page.evaluate(()=>window.sent.some(x=>x.startsWith('get '))),false);
+            await page.clock.fastForward(10100);
+            assert.equal(await locate('#thr-shortcut').isVisible(),true);
+            assert.equal(await locate('#thr-summary').isVisible(),false);
+            assert.deepEqual(await page.evaluate(()=>window.rect.at(-1)),['size',53,53]);
+            const before=await page.evaluate(()=>window.sent.length);
+            await page.clock.fastForward(2200);
+            assert.equal(await page.evaluate(()=>window.sent.length),before,'icon stops polling');
+            await popup();
+            await locate('#thr-summary').waitFor();
+            await page.evaluate(()=>window.toolbarActive('PANEL_THRESHOLD_LR_REPORT',true));
+            await popup();
+            assert.equal(await locate('ingame-ui').isVisible(),false,'do not cover an existing manual panel');
+            await page.evaluate(()=>window.toolbarActive('PANEL_THRESHOLD_LR_REPORT',false));
+            await popup();
+        } else {
+            await page.evaluate(()=>document.querySelector('ingame-ui').classList.remove('panelInvisible'));
+        }
+        await locate('.thr-card-values').waitFor();
+        const card=await locate('ingame-ui').boundingBox();
+        const surface=()=>locate('#thr').evaluate(n=>getComputedStyle(n).backgroundColor);
+        const foldedSurface=await surface();
+        assert.deepEqual(await locate('.thr-line span').allTextContents(),['REL V/S','ABS V/S','G FORCE','BOUNCES']);
+        assert.ok(card.x<55 && card.y<65 && card.width<585 && card.height<320);
+        assert.ok(await locate('.thr-line-normal b').evaluate(b=>parseFloat(getComputedStyle(b).fontSize)>=28));
+        if (auto) await locate('ingame-ui').screenshot({path:join(out,'cockpit-summary.png')});
+        await click('#thr-minimize');
+        assert.equal(await locate('#thr-shortcut').isVisible(),true);
+        assert.deepEqual(await page.evaluate(()=>window.rect.at(-1)),['size',53,53]);
+        const shortcut=locate('#thr-shortcut');
+        const icon=await shortcut.boundingBox();
+        assert.equal(icon.x,0,'default icon is flush left');
+        const opacity=()=>shortcut.evaluate(n=>Number(getComputedStyle(n).opacity));
+        assert.ok(await opacity()<.7,'icon should be translucent when idle');
+        if (auto) await locate('ingame-ui').screenshot({path:join(out,'cockpit-icon.png')});
+        await page.mouse.move(icon.x+24,icon.y+24);
+        assert.equal(await opacity(),1);
+        await page.mouse.down();
+        await page.mouse.move(icon.x+144,icon.y+109,{steps:8});
+        await page.mouse.up();
+        await page.clock.fastForward(1200);
+        const moved=await shortcut.boundingBox();
+        assert.deepEqual(moved,{...icon,x:120,y:icon.y+85},'a drop must not open the summary or snap back');
+        await click('#thr-shortcut');
+        await locate('.thr-card-values').waitFor();
+        assert.deepEqual(await locate('ingame-ui').boundingBox(),{...card,x:moved.x,y:moved.y});
+        await click('#thr-minimize');
+        assert.deepEqual(await shortcut.boundingBox(),moved,'keep the drop position across minimize/restore');
+        await click('#thr-shortcut');
+        await click('#thr-toggle');
+        await locate('#thr-canvas').waitFor();
+        await page.clock.fastForward(10500);
+        assert.equal(await locate('#thr-canvas').isVisible(),true);
+        assert.ok(await page.evaluate(()=>document.querySelector('ingamepanel-threshold-lr').link.panel.record.path.length>100));
+        const expanded=await locate('ingame-ui').boundingBox();
+        assert.ok(expanded.height>960 && expanded.height<1440 && expanded.width>card.width);
+        assert.deepEqual(await fieldNotes(),['Slope +0.60%',null,'0 bounces']);
+        await checkNavigation(auto);
+        assert.equal(await surface(),foldedSurface,'Summary and report must share the same gray and opacity');
+        if (auto) {
+            for (const tab of ['flare','approach','runway']) {
+                await click('[data-view='+tab+']');
+                await locate('ingame-ui').screenshot({path:join(out,'cockpit-'+tab+'.png')});
+                const layout=await locate('.thr-main').evaluate(n=>[n.scrollHeight,n.clientHeight,n.scrollWidth,n.clientWidth]);
+                assert.ok(layout[0]<=layout[1]+1 && layout[2]<=layout[3]+1,tab+' requires scrolling: '+layout);
+            }
+        }
+        const box=await locate('#thr-grip').boundingBox();
+        const initial=(await locate('ingame-ui').boundingBox()).height;
+        await page.mouse.move(box.x+10,box.y+10);
+        const nativeUpdates=()=>page.evaluate(()=>window.rect.filter(e=>e[0]==='size').length);
+        const beforeDrag=await nativeUpdates();
+        await page.mouse.down();
+        await page.mouse.move(box.x+10,box.y-80,{steps:8});
+        assert.equal(await nativeUpdates(),beforeDrag,'no native resizing while dragging');
+        assert.equal((await locate('ingame-ui').boundingBox()).height,initial);
+        assert.equal(await locate('#thr-canvas').isVisible(),true);
+        assert.equal(await locate('#thr-guide').isVisible(),true);
+        assert.match(await locate('#thr-guide').textContent(),/px/);
+        if (auto) await locate('ingame-ui').screenshot({path:join(out,'cockpit-sizing.png')});
+        await page.mouse.up();
+        assert.equal(await nativeUpdates(),beforeDrag+1,'send exactly one new panel height on release');
+        assert.equal(await locate('#thr-guide').isVisible(),false);
+        assert.equal((await locate('ingame-ui').boundingBox()).height,initial-90);
+        await page.mouse.down();
+        await page.mouse.move(box.x+10,box.y-20,{steps:3});
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.equal(await nativeUpdates(),beforeDrag+1,'Escape cancels the preview');
+        assert.equal(await locate('#thr-guide').isVisible(),false);
+        await click('#thr-toggle');
+        assert.equal((await locate('ingame-ui').boundingBox()).height,card.height);
+        await click('#thr-exit');
+        assert.equal(await locate('ingame-ui').isVisible(),false);
+        if (!auto) assert.ok(await page.evaluate(()=>window.calledClose));
+        const count=await page.evaluate(()=>window.sent.length);
+        await page.clock.fastForward(2500);
+        assert.equal(await page.evaluate(()=>window.sent.length),count,'no polling after close');
+    }
+    assert.deepEqual(errors,[]);
+    console.log('Panel interactions passed');
+} finally { await browser.close(); }

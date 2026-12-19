@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Landing Rate</title>
+    <link rel="stylesheet" href="/SCSS/common.css">
+    <script src="/JS/coherent.js"></script>
+    <script src="/JS/common.js"></script>
+    <script src="/JS/dataStorage.js"></script>
+    <script src="/JS/buttons.js"></script>
+    <script src="/JS/simvar.js"></script>
+    <script src="/JS/Services/ToolBarPanels.js"></script>
+    <script src="/JS/Services/CommBus.js"></script>
+    <script src="/Pages/VCockpit/Instruments/Shared/BaseInstrument.js"></script>
+    <link rel="import" href="/templates/ingameUiHeader/ingameUiHeader.html">
+    <link rel="import" href="/templates/ingameUi/ingameUi.html">
+    <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+<ingamepanel-threshold-lr>
+    <ingame-ui id="PANEL_THRESHOLD_LR_REPORT" panel-id="PANEL_THRESHOLD_LR_REPORT" title="Landing Rate"
+               resize="x" class="ingameUiFrame thr-frame panelInvisible no-header no-background" content-fit="true">
+        <div id="thr" lang="en" class="thr-folded">
+            <div class="thr-head">
+                <div class="thr-place">
+                    <svg class="thr-symbol" viewBox="0 0 36 36" aria-hidden="true">
+                        <path d="M2.5 28.5h31M3 8l3.8 1.1 3.4 5.2 7.4 2-3-11.3 3.6 1 6.6 12.2 6.1 1.7c4.3 1.2 3.1 5.4-1.1 4.4L6.2 18z"/>
+                    </svg>
+                    <div>
+                        <div class="thr-place-top">
+                            <strong id="thr-airport">THRESHOLD</strong>
+                            <b id="thr-runway" hidden></b>
+                        </div>
+                        <div class="thr-meta"><span id="thr-kind">Landing analysis</span><span id="thr-time"></span></div>
+                    </div>
+                </div>
+                <button class="thr-tool nodrag" id="thr-history" aria-expanded="false" aria-controls="thr-book" aria-label="History" title="History">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 9.5a9 9 0 1 1 0 5M12 7v5l3.5 2"/></svg>
+                    <span>History</span>
+                </button>
+                <button class="thr-tool nodrag" id="thr-settings" aria-expanded="false" aria-controls="thr-config" aria-label="Recorder settings" title="Recorder settings">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>
+                    <span id="thr-hz">— Hz</span>
+                </button>
+                <button class="thr-tool nodrag" id="thr-toggle" aria-expanded="false" aria-controls="thr-analysis" aria-label="Expand report" title="Expand report">
+                    <span>Expand</span>
+                    <svg class="thr-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M3 14v7h7M21 3l-7.5 7.5m-3 3L3 21"/></svg>
+                    <svg class="thr-fold" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10h-7V3M3 14h7v7M14 10l7-7M3 21l7-7"/></svg>
+                </button>
+                <button class="thr-tool nodrag" id="thr-exit" aria-label="Close window" title="Close window">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.5l13 13m0-13l-13 13"/></svg>
+                </button>
+            </div>
+            <div id="thr-summary" aria-live="polite"><div class="thr-card-empty">Connecting…</div></div>
+            <button id="thr-minimize" aria-label="Minimize to icon" title="Minimize to icon">
+                <svg viewBox="0 0 16 24" aria-hidden="true"><path d="M14 0 2 12l12 12z"/></svg>
+            </button>
+            <button id="thr-shortcut" aria-label="Show landing summary" title="Landing Rate · Click to open, drag to move">
+                <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 31h34v3H3zM3 7l4 1 4 5 8 2-3-12 4 1 8 14 6 2c4 1 4 6-1 5L6 18z"/></svg>
+            </button>
+            <div class="thr-main" id="thr-analysis">
+                <div id="thr-wait" class="thr-wait">
+                    <svg viewBox="0 0 260 124" aria-hidden="true">
+                        <path d="M8 22h244M8 53h244M8 84h244M8 115h244M38 8v108M84 8v108M130 8v108M176 8v108M222 8v108" stroke="#293e50" fill="none"/>
+                        <path d="M13 16L145 84H247" stroke="#6489a2" stroke-width="1.5" stroke-dasharray="5 5" fill="none"/>
+                        <path d="M12 15L78 49C123 72 142 79 166 79H223" stroke="#62d2fa" stroke-width="3" stroke-linecap="round" fill="none"/>
+                        <path d="M108 86H247M110 91h10m7 0h10m7 0h10m7 0h10m7 0h10m7 0h10m7 0h10m7 0h10" stroke="#a4bacc" stroke-width="2" fill="none"/>
+                        <circle cx="166" cy="79" r="6" fill="#68e3b1" stroke="#0f1c29" stroke-width="2"/>
+                    </svg>
+                    <h2 id="thr-empty-title">Connecting…</h2>
+                    <div id="thr-empty-caption">Loading the latest approach.</div>
+                </div>
+                <div id="thr-detail" hidden>
+                    <div id="thr-metrics" class="thr-metrics"></div>
+                    <div id="thr-td" hidden></div>
+                    <div class="thr-tabs nodrag" role="tablist" aria-label="Analysis">
+                        <button data-view="runway" role="tab" aria-selected="true" aria-controls="thr-chart">RUNWAY</button>
+                        <button data-view="approach" role="tab" aria-selected="false" aria-controls="thr-chart">APPROACH<small>8 NM</small></button>
+                        <button data-view="flare" role="tab" aria-selected="false" aria-controls="thr-flare">FLARE<small>50 ft</small></button>
+                    </div>
+                    <div id="thr-chart" role="tabpanel">
+                        <div class="thr-chart-head nodrag">
+                            <div id="thr-chart-title"></div>
+                            <div class="thr-scale" role="group" aria-label="Range">
+                                <button id="thr-full" aria-pressed="false">Full RWY</button>
+                                <button id="thr-close" aria-pressed="true">TD zone</button>
+                            </div>
+                        </div>
+                        <div id="thr-plot" tabindex="0" role="slider" aria-label="Use the arrow keys to inspect a sample. Enter resets the cursor.">
+                            <canvas id="thr-canvas" aria-hidden="true"></canvas>
+                        </div>
+                        <div class="thr-cursor">
+                            <button id="thr-reset" aria-label="Jump to touchdown">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.3"/><circle cx="12" cy="12" r="1.6"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg>
+                                <span id="thr-anchor">TD</span>
+                            </button>
+                            <div id="thr-readout"></div>
+                        </div>
+                        <div id="thr-notes"></div>
+                    </div>
+                    <div id="thr-flare" role="tabpanel" hidden></div>
+                    <div id="thr-unavailable" hidden></div>
+                </div>
+            </div>
+            <div class="thr-foot">
+                <span id="thr-phase" role="status">Connecting…</span>
+                <span id="thr-count"></span>
+                <div id="thr-grip" class="nodrag" role="separator" tabindex="0" aria-label="Drag to resize" aria-orientation="horizontal">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8h16M2 12h16"/></svg>
+                </div>
+            </div>
+            <div id="thr-guide" hidden><span></span></div>
+            <div id="thr-shade" hidden>
+                <div id="thr-book" role="dialog" aria-label="History" hidden>
+                    <div class="thr-dialog-head"><h2>History</h2><button data-dismiss aria-label="Close history">×</button></div>
+                    <div id="thr-rows"></div>
+                </div>
+                <div id="thr-config" role="dialog" aria-label="Recorder settings" hidden>
+                    <div class="thr-dialog-head"><h2>Sample rate</h2><button data-dismiss aria-label="Close settings">×</button></div>
+                    <div class="thr-step">
+                        <button id="thr-minus" aria-label="Decrease by 1 Hz">−</button>
+                        <strong id="thr-frequency"></strong>
+                        <button id="thr-plus" aria-label="Increase by 1 Hz">+</button>
+                    </div>
+                    <div id="thr-presets">
+                        <button data-hz="5">5</button><button data-hz="10">10</button><button data-hz="15">15</button><button data-hz="20">20</button><button data-hz="30">30</button>
+                    </div>
+                    <p id="thr-effective"></p>
+                    <p>Recording continues with the panel closed. Actual Hz depends on sim FPS and sim rate.</p>
+                    <button id="thr-popup" role="switch" aria-checked="true">
+                        <span>Auto-show on touchdown<small>Minimize after 10 s unless expanded.</small></span>
+                        <i aria-hidden="true"></i>
+                    </button>
+                    <button id="thr-apply">Apply</button>
+                </div>
+            </div>
+            <div id="thr-timer"></div>
+        </div>
+    </ingame-ui>
+</ingamepanel-threshold-lr>
+<script src="./graphs.js"></script>
+<script src="./card.js"></script>
+<script src="./ui.js"></script>
+<script src="./bridge.js"></script>
+<script src="./host.js"></script>
+</body>
+</html>

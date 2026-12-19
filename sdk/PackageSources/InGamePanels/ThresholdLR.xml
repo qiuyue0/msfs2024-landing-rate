@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="Windows-1252"?>
+<SimBase.Document Type="InGamePanels" version="1,0">
+    <Filename>ThresholdLR.spb</Filename>
+    <InGamePanels.InGamePanelDefinition
+        id="PANEL_THRESHOLD_LR_REPORT" Name="Landing Rate"
+        url="html_ui/InGamePanels/ThresholdLR/ThresholdLR.html"
+        resizeDirections="x" HAnchor="LEFT" minWidth="23" minHeight="3"
+        defaultWidth="50" defaultHeight="32" defaultTop="3" defaultLeft="0"
+        icon="ICON_TOOLBAR_THRESHOLD_LR"
+        buttonVisible="true" headerVisible="false" managedByToolbar="true"
+        collapsible="false" collideInGameMarkers="false">
+    </InGamePanels.InGamePanelDefinition>
+</SimBase.Document>

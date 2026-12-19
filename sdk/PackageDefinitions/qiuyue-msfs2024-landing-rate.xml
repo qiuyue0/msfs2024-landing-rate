@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AssetPackage Name="qiuyue-msfs2024-landing-rate" Version="0.1.0">
+    <PackageOrderHint>UI_PATCH</PackageOrderHint>
+    <ItemSettings>
+        <ContentType>MISC</ContentType>
+        <Title>Threshold - Landing Rate</Title>
+        <Manufacturer/>
+        <Creator>qiuyue</Creator>
+    </ItemSettings>
+    <Flags>
+        <VisibleInStore>false</VisibleInStore>
+        <CanBeReferenced>false</CanBeReferenced>
+    </Flags>
+    <AssetGroups>
+        <AssetGroup Name="Threshold_Panel">
+            <Type>SPB</Type>
+            <Flags><FSXCompatibility>false</FSXCompatibility></Flags>
+            <AssetDir>PackageSources\InGamePanels\</AssetDir>
+            <OutputDir>InGamePanels\</OutputDir>
+        </AssetGroup>
+    </AssetGroups>
+</AssetPackage>

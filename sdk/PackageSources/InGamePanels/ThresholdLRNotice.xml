@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="Windows-1252"?>
+<SimBase.Document Type="InGamePanels" version="1,0">
+    <Filename>ThresholdLRNotice.spb</Filename>
+    <InGamePanels.InGamePanelDefinition
+        id="PANEL_THRESHOLD_LR_SUMMARY" Name="Landing Summary"
+        url="html_ui/InGamePanels/ThresholdLR/ThresholdLRNotice.html"
+        resizeDirections="x" HAnchor="LEFT" minWidth="23" minHeight="3"
+        defaultWidth="50" defaultHeight="32" defaultTop="3" defaultLeft="0"
+        buttonVisible="false" headerVisible="false" managedByToolbar="false"
+        DependsOnToolBarAction="false" DependsOnSRToolBar="false"
+        collapsible="false" collideInGameMarkers="false">
+        <ShowOnEvent>CHAIN_MESSAGE_FLIGHT_END_LOADING</ShowOnEvent>
+    </InGamePanels.InGamePanelDefinition>
+</SimBase.Document>

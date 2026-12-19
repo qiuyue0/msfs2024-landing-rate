@@ -1,0 +1,12 @@
+/build/
+/dist/
+/sdk/Packages/
+/sdk/_PackageInt/
+/sdk/PackagesMetadata/
+/node_modules/
+*.user
+*.zip
+*.log
+*.dat
+.env
+.env.*

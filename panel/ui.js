@@ -1,0 +1,419 @@
+(function () {
+    'use strict';
+    const NM=1852/.3048;
+    const kinds={ landing:'Landing', missed:'Go-around', touchgo:'Touch & Go', approach:'Approach', rollout:'Rollout' };
+    const phases={
+        ready:'Ready', airborne:'Ready', approach:'REC · APP', rollout:'REC · Rollout',
+        waiting:'Waiting for data', menu:'Main menu', paused:'Paused', disconnected:'SimConnect offline'
+    };
+    const show=(node,visible)=>{ node.hidden=!visible; };
+    const text=(node,value)=>{ if (node.textContent!==value) node.textContent=value; };
+    const pressed=(node,on)=>node.setAttribute('aria-pressed',String(on));
+    // Native panel gestures can consume the click after a mouse press.
+    // Select on primary down. The click path also covers keyboard and pad;
+    // selecting an already-active tab or range is a no-op.
+    function bindChoice(button,select) {
+        const choose=e=>{
+            if (button.disabled || (e.type==='mousedown' && e.button!==0 && e.which!==1)) return;
+            e.stopPropagation();
+            select();
+        };
+        button.addEventListener('mousedown',choose,true);
+        button.addEventListener('click',choose,true);
+    }
+    const str=(n,places)=>n==null || !isFinite(n)?'—':Number(n).toFixed(places||0)
+        .replace('-','−').replace(/\B(?=(\d{3})+(?!\d))/g,',');
+    const sign=(n,places)=>(n>0?'+':'')+str(n,places);
+    const side=n=>Math.abs(n)<.05?'':n<0?'L':'R';
+    const deviation=n=>side(n)+' '+str(Math.abs(n),1);
+    const time=seconds=>[Math.floor(seconds/3600)%24,Math.floor(seconds/60)%60,Math.floor(seconds)%60]
+        .map(n=>('0'+n).slice(-2)).join(':')+' Z';
+    const safeCode=s=>/^[A-Z0-9-]{1,8}$/.test(s)?s:'';
+    const place=r=>r.length===0 || !r.airport?'RWY unknown':safeCode(r.airport);
+    const field=(label,value,unit,extra,alt)=>'<div class="thr-field"><div class="thr-label">'+label+
+        '</div><div class="thr-value'+(alt?' thr-alt':'')+'">'+value+
+        (unit?'<small>'+unit+'</small>':'')+'</div>'+
+        (extra?'<div class="thr-extra">'+extra+'</div>':'')+'</div>';
+    const note=(name,value)=>'<div class="thr-note">'+name+'<b>'+value+'</b></div>';
+    const cell=(name,value,unit)=>'<div><span>'+name+'</span><b>'+value+' <small>'+unit+'</small></b></div>';
+    const metric=(label,value)=>'<div>'+label+'<b>'+value+'</b></div>';
+
+    function summary(r) {
+        const td=r.touches[0], path=r.path;
+        if (!td) {
+            const p=path[path.length-1];
+            if (!p) return '';
+            const past=p.s>=0;
+            const low=path.reduce((n,v)=>Math.min(n,v.h),Infinity);
+            return field(past?'Past THR':'To THR',past?str(p.s):str(Math.hypot(p.s,p.d)/NM,2),past?'ft':'NM',
+                         r.kind==='missed'?'No TD':'Recording',true)+
+                field('AGL',str(p.h),'ft','Min '+str(low)+' ft')+
+                field('V/S',sign(p.vs),'fpm','Pitch '+sign(p.pitch,1)+'°')+
+                field('GS',str(p.gs),'kt','IAS '+str(p.ias)+' kt');
+        }
+        const slope=Number.isFinite(r.slopePct)?'Slope '+sign(r.slopePct,2)+'%':'';
+        const count=r.contacts-1;
+        return field(td.source==='fit'?'REL V/S (est.)':'REL V/S',str(td.rate),'fpm',slope)+
+            field('ABS V/S',str(td.vs),'fpm')+
+            field('G FORCE',str(td.g,2),'G',count+(count===1?' bounce':' bounces'));
+    }
+
+    function tdData(r) {
+        const td=r.touches[0];
+        if (!td) return '';
+        const deg=v=>v==null?'—':sign(v,1)+'°';
+        const wind=r.wind>0?'<svg viewBox="0 0 20 20" aria-hidden="true" style="transform:rotate('+
+            Math.round(r.windFrom)+'deg)"><path d="M10 1v17m-6-6 6 6 6-6"/></svg>':'';
+        return note('IAS',str(td.ias)+' kt')+note('GS',str(td.gs)+' kt')+
+            note('WIND',r.wind==null?'—':wind+str(r.wind)+' kt')+
+            note('PITCH',deg(td.pitch))+note('BANK',deg(td.bank))+note('SLIP',deg(r.beta));
+    }
+
+    function crossing(r, h) {
+        const td=r.touches[0];
+        if (!h) return {h:0,t:0,vs:td.vs,pitch:td.pitch,ias:td.ias};
+        for(let i=r.path.length-1;i>0;i--) {
+            const a=r.path[i-1], b=r.path[i];
+            if (b.t>0 || a.h<h || b.h>h || a.h===b.h) continue;
+            const f=(a.h-h)/(a.h-b.h);
+            const mix=(v,w)=>v+f*(w-v);
+            return {h,t:mix(a.t,b.t),vs:mix(a.vs,b.t===0?td.vs:b.vs),
+                pitch:mix(a.pitch,b.pitch),ias:mix(a.ias,b.ias)};
+        }
+        return null;
+    }
+
+    function flare(r) {
+        const td=r.touches[0], start=crossing(r,50);
+        const reduction=start && start.vs<-10 ? 100*(1-Math.abs(td.vs/start.vs)) : null;
+        let html='<div class="thr-flare-summary">'+
+            metric('Flare',start?str(-start.t,1)+' s':'—')+
+            metric('Δ Pitch',start?sign(td.pitch-start.pitch,1)+'°':'—')+
+            metric('Sink arrest',reduction==null?'—':str(reduction)+'%')+'</div>'+
+            '<canvas id="thr-loads" role="img" aria-label="Load trace, first peak '+str(td.g,2)+' G"></canvas>'+
+            '<div class="thr-explain">Peak at TD + '+str(td.peakDelay,2)+' s · 1.5 s max per contact.</div>';
+        const row=(values,tag)=>'<div class="thr-tr" role="row">'+values.map(v=>'<span role="'+tag+'">'+v+'</span>').join('')+'</div>';
+        html+='<div class="thr-table" role="table" aria-label="Last 50 ft">'+
+            row(['AGL ft','V/S fpm','Pitch °','IAS kt','To TD s'],'columnheader');
+        for (let height=50;height>=0;height-=10) {
+            const p=crossing(r,height);
+            html+=row(p?[height||'TD',sign(p.vs),sign(p.pitch,1),str(p.ias),str(-p.t,1)]:
+                          [height,'—','—','—','—'],'cell');
+        }
+        return html+'</div>';
+    }
+
+    class Panel {
+        constructor(root, choose, setHz) {
+            this.root=root;
+            const get=id=>root.querySelector('#thr-'+id);
+            this.get=get;
+            this.select=choose;
+            this.setHz=setHz;
+            this.zoom={runway:true,approach:false};
+            this.view='runway';
+            this.dialog='';
+            this.record=null;
+            this.state=null;
+            this.follow=true;
+            this.selection=0;
+            this.connected=false;
+            this.folded=true;
+            this.scale=1;
+            this.graph=new window.ThresholdLRGraph(get('plot'),(pt,a,r)=>this.readout(pt,a,r));
+            this.tabs=Array.from(root.querySelectorAll('[data-view]'));
+            this.tabs.forEach(button=>bindChoice(button,()=>{
+                const view=button.getAttribute('data-view');
+                if (view===this.view) return;
+                this.view=view;
+                this.showView();
+            }));
+            ['close','full'].forEach(id=>bindChoice(get(id),()=>{
+                const zoom=id==='close';
+                if (this.view==='flare' || this.zoom[this.view]===zoom) return;
+                this.zoom[this.view]=zoom;
+                this.showView();
+            }));
+            get('reset').addEventListener('click',()=>this.graph.reset());
+            get('settings').addEventListener('click',()=>this.open('config'));
+            get('history').addEventListener('click',()=>this.open('book'));
+            root.querySelectorAll('[data-dismiss]').forEach(b=>b.addEventListener('click',()=>this.close()));
+            get('shade').addEventListener('click',e=>{if(e.target===get('shade')) this.close();});
+            root.addEventListener('keydown',ev=>{
+                if (this.dialog && ev.key==='Escape') {ev.stopPropagation(); this.close();}
+            });
+            get('plus').addEventListener('click',()=>this.adjust(this.draft+1));
+            get('minus').addEventListener('click',()=>this.adjust(this.draft-1));
+            root.querySelectorAll('[data-hz]').forEach(b=>b.addEventListener('click',()=>this.adjust(+b.getAttribute('data-hz'))));
+            get('apply').addEventListener('click',()=>{
+                this.setHz(this.draft,this.showPopup);
+                this.close();
+            });
+            get('popup').addEventListener('click',()=>this.setPopup(!this.showPopup));
+            get('settings').disabled=true;
+            get('history').disabled=true;
+            this.resize();
+        }
+        setPopup(value) {
+            this.showPopup=value;
+            this.get('popup').setAttribute('aria-checked',String(value));
+        }
+        fold(value) {
+            this.close();
+            this.folded=value;
+            this.root.classList.toggle('thr-folded',value);
+            const b=this.get('toggle');
+            b.setAttribute('aria-expanded',String(!value));
+            b.setAttribute('aria-label',value?'Expand report':'Back to summary');
+            b.title=b.getAttribute('aria-label');
+            text(b.querySelector('span'),value?'Expand':'Summary');
+            this.refreshHeading();
+        }
+        refreshHeading() {
+            const s=this.state;
+            const item=s && s.list.find(r=>r.id===this.selection);
+            const g=this.get;
+            text(g('airport'),item && item.airport ? place(item) : 'Landing Rate');
+            show(g('runway'),!!(item && item.rwy));
+            text(g('runway'),item?safeCode(item.rwy):'');
+            const label=item?kinds[item.kind]:'Ready';
+            text(g('kind'),this.folded?window.ThresholdLRCard.label(item,label):label);
+            text(g('time'),item?time(item.zulu):'');
+            if (!this.folded) return;
+            const phase=this.connected && s ? phases[s.phase] : g('phase').textContent;
+            const html=window.ThresholdLRCard.content(item,phase || 'Waiting for approach');
+            if (html!==this.lastCard) { g('summary').innerHTML=html; this.lastCard=html; }
+            this.root.classList.toggle('thr-idle',!item || !item.contacts);
+        }
+        resize() {
+            const w=this.root.clientWidth,h=this.root.clientHeight;
+            if (!w || !h) return;
+            const width=w/this.scale;
+            this.root.classList.toggle('thr-small',width<665);
+            this.root.classList.toggle('thr-narrow',width<475);
+            this.root.classList.toggle('thr-mini',width<348);
+            this.root.classList.toggle('thr-compact',h/this.scale<740);
+            this.graph.scale=this.scale;
+            if (this.folded) return;
+            if (!this.get('chart').hidden && !this.get('detail').hidden) {
+                const panel=this.get('detail'), plot=this.get('plot');
+                const available=panel.parentElement.clientHeight-panel.offsetHeight+plot.offsetHeight-2;
+                this.root.style.setProperty('--plot',Math.max(Math.round(242*this.scale),available)+'px');
+                this.graph.draw();
+            } else if (this.view==='flare' && this.record && !this.get('flare').hidden) {
+                const panel=this.get('detail'), plot=this.get('loads');
+                const available=panel.parentElement.clientHeight-panel.offsetHeight+plot.offsetHeight-2;
+                plot.style.height=Math.max(Math.round(106*this.scale),available)+'px';
+                window.ThresholdLRGraph.loads(plot,this.record,this.scale);
+            }
+        }
+        open(name) {
+            const g=this.get;
+            this.dialog=name;
+            show(g('shade'),true);
+            show(g('book'),name==='book');
+            show(g('config'),name==='config');
+            g(name==='book'?'history':'settings').setAttribute('aria-expanded','true');
+            if (name==='book') this.history();
+            else {
+                this.adjust(this.state.hz);
+                this.setPopup(this.state.popup!==false);
+            }
+            g(name).querySelector('[data-dismiss]').focus();
+        }
+        close() {
+            if (!this.dialog) return;
+            const source = this.get(this.dialog==='book'?'history':'settings');
+            show(this.get('shade'),false);
+            this.dialog='';
+            source.setAttribute('aria-expanded','false');
+            source.focus();
+        }
+        adjust(hz) {
+            const g=this.get;
+            this.draft=Math.max(1,Math.min(30,hz));
+            text(g('frequency'),this.draft+' Hz');
+            g('minus').disabled=this.draft===1;
+            g('plus').disabled=this.draft===30;
+            this.root.querySelectorAll('[data-hz]').forEach(b=>pressed(b,+b.getAttribute('data-hz')===this.draft));
+        }
+        history() {
+            const rows=this.get('rows');
+            const data=this.state.list;
+            let html=this.follow?'':'<button class="thr-follow" data-id="0">Follow latest</button>';
+            data.forEach(r=>{
+                const active=r.id===this.selection;
+                const result=r.rate==null?kinds[r.kind]:str(r.rate)+' fpm';
+                html+='<button data-id="'+Number(r.id)+'" aria-pressed="'+active+'"><span><b>'+place(r)+' '+
+                    safeCode(r.rwy)+'</b><small>'+time(r.zulu)+' · '+kinds[r.kind]+'</small></span><strong '+
+                    (r.kind==='missed'?'class="thr-ga"':'')+'>'+result+'</strong></button>';
+            });
+            if (this.lastHistory===html) return;
+            this.lastHistory=html;
+            rows.innerHTML=html;
+            rows.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{
+                const id=+button.getAttribute('data-id');
+                this.follow=!id || id===this.state.list[0].id;
+                this.selection=id||this.state.list[0].id;
+                this.close();
+                this.select(this.selection);
+            }));
+        }
+        problem(message) {
+            const g=this.get;
+            this.connected=false;
+            g('settings').disabled=true;
+            g('apply').disabled=true;
+            text(g('phase'),message);
+            if (this.folded) this.refreshHeading();
+            g('phase').classList.add('thr-warning');
+            if (!this.record) {
+                text(g('empty-title'),'Recorder offline');
+                text(g('empty-caption'),'The WASM module may still be loading. If this persists, check the package and reload the flight.');
+            }
+        }
+        status(s) {
+            const g=this.get;
+            this.connected=true;
+            this.state=s;
+            g('settings').disabled=false;
+            g('apply').disabled=false;
+            g('history').disabled=!s.list.length;
+            text(g('hz'),s.hz+' Hz');
+            text(g('effective'),s.actual>0 && s.phase!=='paused'?'Effective rate: '+str(s.actual,1)+' Hz':'Range: 1–30 Hz');
+            let label=phases[s.phase] || 'Waiting for data';
+            if (!s.storage) label+=' · Save failed';
+            if (s.phase==='waiting' && s.error) label+=' · Error '+s.error;
+            g('phase').classList.toggle('thr-warning',!s.storage || ['disconnected','paused','waiting'].indexOf(s.phase)>=0);
+            text(g('phase'),label);
+            if (!s.list.some(r=>r.id===this.selection)) this.follow=true;
+            if (this.follow) this.selection=s.list.length?s.list[0].id:0;
+            if (this.dialog==='book') this.history();
+            this.refreshHeading();
+            if (!this.selection) {
+                this.record=null;
+                show(g('wait'),true); show(g('detail'),false);
+                text(g('airport'),'Landing Rate'); show(g('runway'),false);
+                text(g('kind'),'Ready'); text(g('time'),'');
+                text(g('count'),s.runways?'Nearby: '+s.runways+' runways':'');
+                if (s.phase==='disconnected') {
+                    text(g('empty-title'),'Waiting for SimConnect');
+                    text(g('empty-caption'),'Reconnecting…');
+                } else if (s.phase==='waiting' || s.phase==='menu') {
+                    text(g('empty-title'),'Waiting for data');
+                    text(g('empty-caption'),'Recording starts automatically in flight.');
+                } else {
+                    text(g('empty-title'),s.phase==='paused'?'Paused':'Waiting for approach');
+                    text(g('empty-caption'),'Recording starts 8 NM from the threshold, even with this panel closed.');
+                }
+            }
+            return this.selection;
+        }
+        loading() {
+            const g=this.get;
+            show(g('detail'),false); show(g('wait'),true);
+            text(g('empty-title'),'Loading track…');
+            text(g('empty-caption'),'');
+            text(g('count'),'');
+        }
+        display(r) {
+            const g=this.get;
+            const change=!this.record || this.record.id!==r.id;
+            const touchdown=!change && !this.record.touches.length && r.touches.length;
+            if (change || touchdown) {
+                this.view=r.touches.length?(r.length?'runway':'flare'):'approach';
+                this.root.querySelector('.thr-main').scrollTop=0;
+            }
+            this.record=r;
+            show(g('wait'),false); show(g('detail'),true);
+            this.refreshHeading();
+            text(g('count'),str(r.samples)+' pts · '+r.hz+' Hz');
+            g('metrics').classList.toggle('thr-inbound',!r.touches.length);
+            const html=summary(r);
+            if (this.metrics!==html) {g('metrics').innerHTML=html; this.metrics=html;}
+            const data=tdData(r);
+            show(g('td'),!!data);
+            if (this.tdInfo!==data) {g('td').innerHTML=data; this.tdInfo=data;}
+            this.showView();
+        }
+        unavailable(title,subtitle) {
+            const g=this.get;
+            show(g('unavailable'),true);
+            show(g('chart'),false); show(g('flare'),false);
+            g('unavailable').innerHTML='<b>'+title+'</b><span>'+subtitle+'</span>';
+        }
+        showView() {
+            if (!this.record) return;
+            const g=this.get, r=this.record, td=r.touches[0], app=this.view==='approach';
+            this.tabs.forEach(b=>b.setAttribute('aria-selected',String(this.view===b.getAttribute('data-view'))));
+            show(g('unavailable'),false);
+            if (this.view==='flare') {
+                if (!td) return this.unavailable('No touchdown',r.kind==='missed'?'Go-around recorded.':'The last 50 ft will appear after touchdown.');
+                show(g('flare'),true); show(g('chart'),false);
+                g('flare').innerHTML=flare(r);
+                this.resize();
+                return;
+            }
+            if (!r.length) return this.unavailable('RWY unknown','Threshold not found. TD rates and flare data are still available.');
+            const hasData=r.path.some(p=>app?p.s<0:p.s>=0);
+            if (!hasData) {
+                if (app) return this.unavailable('No final approach data','This track starts past the threshold.');
+                return this.unavailable(r.kind==='missed'?'Go-around before THR':'Before THR','Runway profiles start at the threshold.');
+            }
+            show(g('chart'),true); show(g('flare'),false);
+            text(g('full'),app?'8 NM':'Full RWY'); text(g('close'),app?'2 NM':'TD zone');
+            g('close').disabled=app?!r.path.some(p=>p.s<=0&&Math.hypot(p.s,p.d)<2*NM):r.length<=3000;
+            let zoom=this.zoom[this.view] && !g('close').disabled;
+            if (!this.graph.set(r,this.view,zoom)) {
+                if (!zoom || !this.graph.set(r,this.view,false))
+                    return this.unavailable('No samples','No track in this range.');
+                zoom=false;
+            }
+            this.zoom[this.view]=zoom;
+            pressed(g('full'),!zoom); pressed(g('close'),zoom);
+            const anchor=app?'End':td?'TD':'End';
+            text(g('anchor'),anchor);
+            g('reset').setAttribute('aria-label','Jump to '+anchor);
+            const first=r.path[0], last=r.path[r.path.length-1];
+            const length=str(r.length)+' × '+str(r.width)+' ft';
+            const over=r.path.find(v=>v.s===0);
+            g('chart-title').innerHTML=app?'<b>'+(over?'THR elev.':'RWY elev.')+'</b>'+str(r.elevation)+' ft':'<b>RWY</b>'+length;
+            const entry=note('TCH',over?str(over.h,1)+' ft':'—');
+            const notes=g('notes');
+            if (app) {
+                notes.innerHTML=note('Start',str(Math.hypot(first.s,first.d)/NM,2)+' NM')+entry+
+                    note('THR GS',over?str(over.gs)+' kt':'—');
+            } else {
+                const pct=td?' · '+str(100*td.s/r.length,1)+'%':'';
+                notes.innerHTML=entry+note('TD',td?str(td.s)+' ft'+pct:'—')+
+                    note('RWY left',td?str(r.length-td.s)+' ft':'—')+
+                    note('Rollout',td?str(Math.max(0,last.s-td.s))+' ft':'—');
+                if (r.touches.length>1) {
+                    const links=document.createElement('div');
+                    links.className='thr-contact';
+                    r.touches.forEach((v,i)=>{
+                        const button=document.createElement('button');
+                        button.textContent='#'+(i+1)+' '+str(v.rate)+' / '+str(v.vs)+' fpm '+str(v.g,2)+' G';
+                        button.title='TD '+(i+1)+': REL V/S, ABS V/S, peak G force';
+                        button.addEventListener('click',()=>this.graph.jump(v.s));
+                        links.appendChild(button);
+                    });
+                    notes.appendChild(links);
+                }
+            }
+            this.resize();
+        }
+        readout(p,approach,r) {
+            const atTD=!approach && r.touches.find(c=>Math.abs(p.t-c.t)<.006);
+            const vs=atTD?atTD.vs:p.vs;
+            const html=cell(approach?'To THR':'Pos.',approach?str(Math.abs(this.graph.u(p)),2):str(p.s),approach?'NM':'ft')+
+                cell(approach?'Ht':'AGL',approach?str(p.msl-r.elevation):str(p.h,1),'ft')+
+                cell('ABS V/S',sign(vs),'fpm')+
+                cell('CL dev.',deviation(p.d),'ft')+
+                cell(approach?'GS':'IAS',str(approach?p.gs:p.ias),'kt');
+            if (this.lastReadout!==html) {this.get('readout').innerHTML=html;this.lastReadout=html;}
+            return this.get('readout').textContent;
+        }
+    }
+    window.ThresholdLRPanel=Panel;
+})();

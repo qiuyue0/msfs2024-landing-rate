@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project Version="2" Name="Threshold" FolderName="Packages">
+    <OutputDirectory>.</OutputDirectory>
+    <TemporaryOutputDirectory>_PackageInt</TemporaryOutputDirectory>
+    <Packages>
+        <Package>PackageDefinitions\qiuyue-msfs2024-landing-rate.xml</Package>
+    </Packages>
+</Project>

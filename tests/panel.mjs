@@ -57,7 +57,8 @@ try {
                     range:el('.thr-scale [aria-pressed=true]').textContent,
                     title:el('#thr-chart-title').textContent,readout:el('#thr-readout').textContent,
                     first:marks[0]?.label,axis:marks.filter(t=>t.y===yMax).map(t=>t.label),
-                    planEnd:marks.filter(t=>t.y<yMax && t.align==='center').at(-1)?.label};
+                    planTicks:marks.filter(t=>t.y<yMax && t.align==='center').map(t=>[t.label,t.x]),
+                    lowerTicks:marks.filter(t=>t.y===yMax && t.align==='center').map(t=>[t.label,t.x])};
             });
             const app=view==='approach';
             assert.equal(result.view,view,selector+' did not switch profiles');
@@ -71,8 +72,9 @@ try {
             assert.equal(result.axis.at(-1),app?'NM':'ft');
             if (app) assert.equal(result.axis[0],range==='8 NM'?'8':'2');
             else {
-                assert.equal(result.planEnd,range==='Full RWY'?'10,827':'3,000','Only the plan changes range');
-                assert.equal(result.axis.at(-2),'2,000','Both lower plots include the short AGL tail');
+                assert.equal(result.planTicks.at(-1)[0],range==='Full RWY'?'10,827':'3,000','Only the plan changes range');
+                assert.equal(result.axis.at(-2),'3,000','Vertical profile stays at TD zone scale');
+                if (range==='TD zone') assert.deepEqual(result.planTicks,result.lowerTicks,'Tick labels and X positions');
             }
         };
         await step('[data-view=approach]','approach','8 NM');
@@ -109,7 +111,9 @@ try {
             const data=c.getContext('2d').getImageData(0,y,c.width,c.height-y).data;
             if (save) window.savedProfile=data;
             const same=data.length===window.savedProfile.length && data.every((v,i)=>v===window.savedProfile[i]);
-            return {same,time:g.points[g.selected].t,locked:g.locked,plan:g.max};
+            const point=g.points[g.selected];
+            return {same,time:point.t,locked:g.locked,plan:g.max,
+                aligned:[point,...g.record.touches].every(p=>g.x(p)===g.airX(p))};
         },save);
         const start=await compare(true);
         assert.equal(start.locked,true);
@@ -118,6 +122,7 @@ try {
             await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
             const next=await compare(false);
             assert.equal(next.plan,id==='#thr-full'?10827:3000);
+            assert.equal(next.aligned,id==='#thr-close','Align cursor and every touchdown only in TD zone');
             assert.equal(next.locked,true);
             assert.equal(next.time,start.time);
             assert.ok(next.same,'Changing plan range must not alter the lower profile');
@@ -163,7 +168,7 @@ try {
         assert.equal(axes.descent.at(-1),0,'No positive band for rollout or bounce count alone');
         assert.ok(axes.positive.at(-1)>0,'A real positive sample needs space below zero');
     }
-    async function checkTail(expectedEnd) {
+    async function checkTail() {
         const result=await page.evaluate(()=>{
             const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
             const c=g.canvas, ctx=c.getContext('2d');
@@ -177,14 +182,45 @@ try {
                 if (pixels[j+2]-pixels[j]>70) ++blue;
                 if (pixels[j]-pixels[j+2]>70) ++orange;
             }
-            return {lastS:last.s,stop:g.airMax,ratio:last.s/g.airMax,blue,orange,
+            return {stop:g.airMax,coverage:g.heightPoints.at(-1).s,blue,orange,
                 hasGround:g.heightPoints.some(p=>p.t>last.t && p.s<=g.airMax && p.h===0),
                 finalContact:last.t===g.record.touches.at(-1).t};
         });
-        assert.equal(result.stop,expectedEnd);
-        assert.ok(result.ratio>.81 && result.ratio<.89 && result.finalContact && result.hasGround);
+        assert.equal(result.stop,3000);
+        assert.ok(result.coverage>=result.stop && result.finalContact && result.hasGround);
         assert.ok(result.blue>20,'AGL must extend beyond TD');
         assert.equal(result.orange,0,'V/S must stop at the final touchdown');
+    }
+    async function checkZoneLimits() {
+        const ranges=await page.evaluate(()=>{
+            const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+            const r=g.record, zoom=g.zoom, selected=g.selected, locked=g.locked;
+            const measure=data=>{
+                g.set(data,'runway',true);
+                g.draw();
+                return [g.max,g.airMax,g.airPoints.at(-1).t,
+                        data.touches.every(p=>p.s<=g.max && g.x(p)===g.airX(p)),
+                        g.heightPoints.at(-1).s<=Math.min(data.length,data.path.at(-1).s)];
+            };
+            try {
+                const twice=p=>({...p,s:p.s*2});
+                return [
+                    measure({...r,touches:r.touches.map(twice),path:r.path.map(twice)}),
+                    measure({...r,length:2200}),
+                    measure({...r,path:r.path.filter(p=>p.t<=2.2)})
+                ];
+            } finally {
+                g.set(r,'runway',zoom);
+                g.selected=selected;
+                g.locked=locked;
+                g.draw();
+            }
+        });
+        assert.deepEqual(ranges,[
+            [4500,4500,2,true,true],   // second touchdown beyond 3,000 ft
+            [2200,2200,2,true,true],   // never draw past the runway end
+            [3000,3000,2,true,true]    // no made-up samples after recording ends
+        ]);
     }
     async function capture(name,width,height) {
         if(width) await page.setViewportSize({width,height});
@@ -261,7 +297,7 @@ try {
     await click('#thr-toggle');
     await click('#thr-full');
     await capture('full',760,795);
-    await checkTail(2000);
+    await checkTail();
     const plot=locate('#thr-plot');
     const initial=await plot.getAttribute('aria-valuenow');
     await plot.press('ArrowRight');
@@ -278,11 +314,18 @@ try {
             return pos>=lo && pos<=hi;
         },[lo,hi]);
     };
-    await inspect(.78,955,1020);
+    await inspect(.78,1430,1530);
     await inspect(.20,5150,5500);
-    await inspect(.78,955,1020);
+    await inspect(.78,1430,1530);
     await page.mouse.click(rect.x+rect.width/2,rect.y+.78*rect.height);
     await checkFixedProfile();
+    await click('#thr-close');
+    await click('#thr-reset');
+    await inspect(.20,1430,1530);
+    const planPosition=await plot.getAttribute('aria-valuenow');
+    await inspect(.78,1430,1530);
+    assert.equal(await plot.getAttribute('aria-valuenow'),planPosition,'Same horizontal position selects the same sample');
+    await click('#thr-full');
     await checkSignedScale(false);
     await click('#thr-reset');
     await click('[data-view=approach]');
@@ -299,6 +342,20 @@ try {
     assert.doesNotMatch(await locate('#thr-metrics').innerText(),/−216/);
     await click('[data-view=runway]');
     await capture('go-around');
+    const missedRange=await page.evaluate(()=>{
+        const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+        const r=g.record, zoom=g.zoom;
+        try {
+            const path=r.path.map(p=>({...p,s:p.s*3}));
+            g.set({...r,path},'runway',true);
+            g.draw();
+            return [g.max,g.airMax,g.airPoints.at(-1).t===path.at(-1).t,g.max>=path.at(-1).s];
+        } finally {
+            g.set(r,'runway',zoom);
+            g.draw();
+        }
+    });
+    assert.deepEqual(missedRange,[4500,4500,true,true],'Keep the complete overflight even without a touchdown');
     await click('#thr-history');
     await click('[data-id="1"]');
     await page.waitForFunction(()=>document.querySelector('#thr-runway').innerText==='36L');
@@ -315,9 +372,10 @@ try {
     });
     assert.equal(Math.round(bounced.last),1768);
     assert.ok(bounced.first && bounced.rebound && bounced.end===2 && bounced.plan>2);
-    await checkTail(2100);
+    await checkTail();
     await checkFixedProfile();
     await checkSignedScale(true);
+    await checkZoneLimits();
     await capture('bounce');
     await click('#thr-settings');
     await click('#thr-popup');

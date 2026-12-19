@@ -193,29 +193,29 @@
             const td = record.touches[0];
             this.min = approach ? (zoom?-2:-8) : (td && td.s<0 ? Math.floor(td.s/100)*100:0);
             const last = record.touches[record.touches.length-1];
-            const near = Math.max(3000,Math.ceil(((last?last.s:0)+750)/500)*500);
-            this.max = approach ? 0 : (zoom ? Math.min(record.length,near) : record.length);
             this.u = approach ? p => p.s===0 ? 0 : -Math.sqrt(p.s*p.s+p.d*p.d)/NM : p => p.s;
             const track=record.path.filter(p => {
                 if (approach && (p.s>0 || p.t>0)) return false;
                 const x=this.u(p);
                 return x>=this.min-.0001 && x<=(approach?0:record.length);
             });
-            // Only the plan zooms. Derive the lower plot from the complete
-            // runway track, including every rebound through the last contact.
+            // TD zone and the vertical profile share a distance axis. Allow
+            // room past late contacts, or keep the whole pass on a go-around.
+            // Full RWY expands only the plan, never the lower plot.
+            const reach=last ? last.s+750 : extent(track,p=>p.s,0);
+            const zoneEnd=Math.min(record.length,Math.max(3000,Math.ceil(reach/500)*500));
+            this.airMax=approach ? 0 : zoneEnd;
+            this.max=approach || zoom ? this.airMax : record.length;
+
             // Path time is rounded to centiseconds; contact time to milliseconds.
             // Stop the signed V/S trace at contact, before the ground samples.
             const rollout=!approach && last ? track.findIndex(p=>p.t>last.t+.006) : -1;
             this.airPoints=rollout<0?track:track.slice(0,rollout);
             const edge=this.airPoints[this.airPoints.length-1];
             this.focusTD=!!(!approach && last && edge && Math.abs(edge.t-last.t)<.006);
-            this.airMax=record.length;
             this.heightPoints=this.airPoints;
             if (this.focusTD) {
-                // Keep the last TD ~85% across the graph. Only measured AGL
-                // continues; never extrapolate if the recording stopped early.
-                const tail=clamp((edge.s-this.min)*.18,100,400);
-                this.airMax=Math.min(record.length,Math.round((edge.s+tail)/100)*100);
+                // Only measured AGL continues; never extrapolate a short rollout.
                 let end=this.airPoints.length;
                 while (end<track.length && track[end].s<this.airMax) ++end;
                 // One bracketing sample lets the clip reach the axis at low Hz.
@@ -261,8 +261,9 @@
             const cursor=this.x(current);
             const ticks=a ? range(this.min,0,this.zoom ? .5 : p.w<470 ? 2 : 1) :
                 distanceTicks(this.min,this.max,right-left);
-            const airTicks=a?ticks:distanceTicks(this.min,this.airMax,right-left);
-            const airAxis=a?x:scale(this.min,this.airMax,left,right);
+            const shared=this.max===this.airMax;
+            const airTicks=shared?ticks:distanceTicks(this.min,this.airMax,right-left);
+            const airAxis=shared?x:scale(this.min,this.airMax,left,right);
             this.airX=point=>airAxis(point.s);
             const yLabel=(y,v,color=muted)=>p.text(v,left-7,y,color,'right');
             const yRight=(y,v,color=amber)=>p.text(v,right+7,y,color);

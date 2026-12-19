@@ -227,6 +227,17 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr-plot, #thr-loads { background-color: rgba(28,34,40,.32); touch-action: none; }
 #thr-plot { height: var(--plot); position: relative; z-index: 0; overflow: hidden; cursor: crosshair; }
 #thr-canvas, #thr-load-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+#thr-plot .thr-sample {
+    position: absolute; pointer-events: none; width: 0;
+    border-left: calc(1px * var(--s)) dashed rgba(218,243,255,.85);
+}
+#thr-plot .thr-sample i {
+    position: absolute; width: calc(10px * var(--s)); height: calc(10px * var(--s));
+    left: calc(-.5px * var(--s)); transform: translate(-50%,-50%);
+    border: calc(2px * var(--s)) solid #242a31; border-radius: 50%; background: #80ccff;
+}
+#thr-plot .thr-at-td i:first-child { background: #85e2b4; }
+#thr-plot .thr-sample i:nth-child(2) { background: #ffd18b; }
 #thr .thr-zoomed { cursor: grab; }
 #thr .thr-panning { cursor: grabbing; }
 #thr .thr-cursor { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: var(--gap) 0; }

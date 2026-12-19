@@ -21,7 +21,8 @@ test('a full flight with no panel; on reopening: fresh normal latch, 8 NM, thres
   touchdown(sim,{late:15});
   assert.equal(sim.messages.length,0,'no chart pages sent while closed');
   assert.equal(sim.popups.length,1);
-  const [card]=sim.popups;
+  const card=sim.updates.at(-1);
+  assert.equal(sim.popups[0].id,card.id);
   assert.deepEqual([card.rate,card.touches[0].g,card.wind,card.windFrom,card.beta],[-216,1.27,8,-40,-3.2]);
   assert.equal(card.touches[0].gs,128);
   assert.equal(card.touches[0].ias,131);
@@ -81,7 +82,9 @@ test('airport arriving after a bounce places both contact markers on the track, 
     near(td.d,point.d,.1);
   }
   assert.equal(sim.popups.length,1);
-  assert.equal(sim.popups[0].contacts,2);
+  assert.equal(sim.popups[0].contacts,1);
+  assert.equal(sim.updates.at(-1).contacts,2);
+  assert.equal(sim.updates.at(-1).rwy,'18R');
   sim.close();
 });
 
@@ -181,9 +184,12 @@ test('bounce retains first touchdown and shows airborne height again; touch-and-
   const r=sim.record();
   assert.equal(r.touches.length,2);
   assert.equal(sim.popups.length,1);
-  assert.equal(sim.popups[0].contacts,2);
-  assert.equal(sim.popups[0].rate,-216);
-  assert.equal(sim.popups[0].touches[0].g,1.27);
+  assert.equal(sim.popups[0].contacts,1);
+  const card=sim.updates.at(-1);
+  assert.equal(card.contacts,2);
+  assert.equal(card.rate,-216);
+  assert.equal(card.touches[0].g,1.27);
+  assert.equal(sim.updates.filter(c=>c.contacts===2).length,1,'Do not replace first-contact G with a later peak');
   assert.deepEqual(r.touches.map(t=>t.rate),[-216,-345]);
   assert.deepEqual(r.touches.map(t=>t.g),[1.27,1.46]);
   assert.equal(r.touches[1].t,2);
@@ -250,14 +256,35 @@ test('1–30 Hz persisted, fractional cadence preserved, low FPS never upsampled
   }
 });
 
-test('popup waits for G peak, does not replay on restore, disabling it persists and never disables recording', () => {
+test('popup opens on the touchdown frame and updates the peak and delayed latch without reopening', () => {
+  for (const hz of [1,30]) {
+    const sim=new Simulator();
+    sim.ask('hz '+hz);
+    touchdown(sim,{...short,late:15,onFrame:(pilot,s,t)=>{
+      assert.equal(pilot.popups.length,t<0?0:1);
+      if (t===0) {
+        const td=pilot.popups[0].touches[0];
+        assert.equal(td.g,1);
+        assert.equal(td.source,'fit','Never report a stale speed latch on the first frame');
+        assert.equal(td.vs,-139);
+      }
+      if (t===.06) assert.equal(pilot.updates[0].touches[0].g,1.27);
+      if (t===.30) assert.equal(pilot.updates.at(-1).rate,-216);
+    }});
+    const cards=sim.popups.concat(sim.updates);
+    assert.deepEqual(cards.map(c=>[c.touches[0].source,c.touches[0].g]),
+      [['fit',1],['fit',1.27],['normal',1.27]]);
+    assert.ok(cards.every((c,i)=>c.id===cards[0].id && (!i || c.rev>cards[i-1].rev)));
+    assert.equal(cards.at(-1).rate,sim.record().rate);
+    sim.close();
+  }
+});
+
+test('popup does not replay on restore, disabling it persists and never disables recording', () => {
   const sim=new Simulator();
   sim.ask('popup-ready');
   assert.equal(sim.ask('ping')[0].popupReady,1);
-  touchdown(sim,{...short,onFrame:(pilot,s,t)=>{
-    if (t>=0 && t<1.49) assert.equal(pilot.popups.length,0);
-    if (t>1.51) assert.equal(pilot.popups.length,1);
-  }});
+  touchdown(sim,short);
   sim.ask('popup-shown');
   assert.equal(sim.ask('ping')[0].popupShown,1);
   sim.ask('config 15 0');
@@ -268,6 +295,7 @@ test('popup waits for G peak, does not replay on restore, disabling it persists 
   touchdown(reload,short);
   assert.equal(reload.state().list.length,2);
   assert.deepEqual(reload.popups,[]);
+  assert.deepEqual(reload.updates,[]);
   reload.ask('config 30 1');
   reload.event('FlightLoaded');
   touchdown(reload,short);

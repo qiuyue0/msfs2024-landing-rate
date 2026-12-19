@@ -35,13 +35,22 @@ struct Module {
         lastTime = f.time;
         f.time -= pauseOffset;
         nearby.update(sim,f);
+        const auto& live = recorder.live;
+        const unsigned contacts = live.contacts;
+        const auto first = live.touch[0];
+        const bool known = live.length > 0;
         recorder.feed(f,nearby.ends);
-        if (recorder.notice.id) {
-            std::string compact;
-            wire::summary(compact,recorder.notice,false);
-            recorder.notice = {};
-            fsCommBusCall(wire::popupEvent,compact.c_str(),unsigned(compact.size()+1),FsCommBusBroadcast_JS);
-        }
+        if (!live.contacts || !recorder.book.popup) return;
+
+        // Open on the first ground frame, independently of the log sample
+        // rate. Subsequent changes refine the card, never open it again.
+        const auto& now = live.touch[0];
+        if (contacts == live.contacts && known == (live.length > 0) && first.source == now.source &&
+            wire::bounded(first.g*100) == wire::bounded(now.g*100)) return;
+        std::string compact;
+        wire::summary(compact,live,false);
+        fsCommBusCall(contacts ? wire::popupUpdate : wire::popupEvent,compact.c_str(),
+                      unsigned(compact.size()+1),FsCommBusBroadcast_JS);
     }
     const char* phase() const {
         if (!sim) return "disconnected";

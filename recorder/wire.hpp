@@ -9,6 +9,7 @@ namespace threshold::wire {
 inline constexpr char request[] = "THRESHOLD_LR_REQUEST_V1";
 inline constexpr char response[] = "THRESHOLD_LR_RESPONSE_V1";
 inline constexpr char popupEvent[] = "THRESHOLD_LR_LANDING_V1";
+inline constexpr char popupUpdate[] = "THRESHOLD_LR_LANDING_UPDATE_V1";
 inline constexpr unsigned pageSize = 64;
 using Send = void (*)(const std::string&);
 

@@ -216,11 +216,11 @@
             this.frame=0;
             this.nav=new Navigation(plot,tools,reset=>{
                 if (reset && this.onReset) this.onReset();
-                this.queue(true);
+                this.queue();
             });
         }
-        queue(replace=false) {
-            if (replace) this.newSurface=true;
+        queue() {
+            this.newSurface=true;
             if (!this.frame) this.frame=requestAnimationFrame(()=>{ this.frame=0; this.draw(); });
         }
         paint(profile) {
@@ -332,6 +332,17 @@
             this.zone=new WindowX();
             this.full=new WindowX();
             this.final=new WindowX();
+            // Coherent may cache a same-size canvas. Move the crosshairs in
+            // the DOM with the readout instead of repainting both traces.
+            this.guides=[0,1].map(()=>{
+                const guide=document.createElement('div');
+                guide.className='thr-sample';
+                guide.setAttribute('aria-hidden','true');
+                guide.hidden=true;
+                guide.innerHTML='<i></i><i></i>';
+                plot.appendChild(guide);
+                return guide;
+            });
             this.points = [];
             this.selected = -1;
             this.locked = false;
@@ -391,11 +402,19 @@
             if (reveal && this.points[index]) {
                 const value=this.u(this.points[index]);
                 const moved=this.upper.reveal(value);
-                if (this.lower.reveal(value) || moved) this.queue(true);
+                if (this.lower.reveal(value) || moved) this.queue();
             }
             if (index === this.selected) return;
             this.selected=index;
-            this.queue();
+            if (!this.newSurface) this.moveCursor();
+        }
+        moveCursor() {
+            const current=this.points[this.selected];
+            if (!current || !this.place) return;
+            this.nav.focus=this.u(current);
+            this.place(current);
+            this.plot.setAttribute('aria-valuenow',String(this.selected));
+            this.plot.setAttribute('aria-valuetext',this.readout(current,this.view==='approach',this.record));
         }
         reset() {
             this.locked=false;
@@ -491,7 +510,6 @@
             this.nav.bind(this.upper,this.lower,this.u(current),left,right,this.lowerStart,this.scale);
             const x=this.axis=scale(this.upper.start,this.upper.end,left,right);
             this.x=point=>x(this.u(point));
-            const cursor=this.x(current);
             const ticks=a ? (this.upper.factor>1 ? detailTicks(this.upper,right-left) :
                 range(this.min,0,this.zoom ? .5 : p.w<470 ? 2 : 1)) :
                 distanceTicks(this.upper.start,this.upper.end,right-left);
@@ -505,14 +523,23 @@
                 const axis=vertical?airAxis:x;
                 (vertical?airTicks:ticks).forEach(t=>p.line(axis(t),y1,axis(t),y2,grid));
             };
-            const mark=(y1,y2,ys,at=cursor) => {
-                if (at<left-.01 || at>right+.01) return;
-                p.line(at,y1,at,y2,'rgba(218,243,255,.85)',1,[3,4]);
-                ys.forEach((y,i) => p.dot(at,clamp(y,y1,y2),4,i?amber:cyan,bg));
+            const mark=(row,at,ys,contact=false) => {
+                const line=this.guides[row];
+                line.hidden=!ys.length || at<left-.01 || at>right+.01;
+                if (line.hidden) return;
+                const y1=row?lower:top, y2=row?bottom:split;
+                line.style.left=at*this.scale+'px';
+                line.style.top=y1*this.scale+'px';
+                line.style.height=(y2-y1)*this.scale+'px';
+                line.classList.toggle('thr-at-td',contact);
+                for (let i=0;i<line.children.length;++i) {
+                    const dot=line.children[i];
+                    dot.hidden=i>=ys.length;
+                    if (!dot.hidden) dot.style.top=(clamp(ys[i],y1,y2)-y1)*this.scale+'px';
+                }
             };
-            const layout={p,left,right,top,bottom,split,lower,x,airAxis,current,yLabel,yRight,verticals,mark};
-            if (a) this.approach(layout);
-            else this.runway(layout);
+            const layout={p,left,right,top,bottom,split,lower,x,airAxis,yLabel,yRight,verticals,mark};
+            this.place=a?this.approach(layout):this.runway(layout);
             const axisLabels=(levels,map,y)=>{
                 levels.forEach(t=>{
                     const value=a?String(Math.abs(t)):number(t);
@@ -526,12 +553,10 @@
             const node=this.plot;
             node.setAttribute('aria-valuemin','0');
             node.setAttribute('aria-valuemax',String(points.length-1));
-            node.setAttribute('aria-valuenow',String(this.selected));
-            const text=this.readout(current,a,this.record);
-            node.setAttribute('aria-valuetext',text);
+            this.moveCursor();
         }
         runway(layout) {
-            const {p,left,right,top,bottom,split,lower,x,airAxis,current,yLabel,yRight,verticals,mark}=layout;
+            const {p,left,right,top,bottom,split,lower,x,airAxis,yLabel,yRight,verticals,mark}=layout;
             const {width,length,touches}=this.record;
             const points=this.points;
             const half=width/2;
@@ -572,7 +597,6 @@
             yLabel(runwayTop,'L '+Math.round(half));
             yLabel(centre,'CL');
             yLabel(runwayBottom,'R '+Math.round(half));
-            if (current.s<=this.max) mark(top,split,[y(current.d)]);
             touches.forEach(t=>{
                 if (!this.upper.contains(t.s)) return;
                 p.dot(x(t.s),y(t.d),7,bg);
@@ -607,17 +631,19 @@
                 p.trace(this.heightPoints,this.airX,v=>height(v.h),cyan,2.6,bottom);
                 p.trace(air,this.airX,v=>vertical(speed(v)),amber,1.9,undefined,[5,4]);
             });
-            if (this.selected<this.heightPoints.length && current.s<=this.airMax) {
-                const values=[height(current.h)];
-                if (this.selected<air.length) values.push(vertical(speed(current)));
-                mark(lower,bottom,values,this.airX(current));
-            }
             touches.forEach(t=>{
                 if (this.lower.contains(t.s)) p.dot(airAxis(t.s),bottom,4.5,green,bg);
             });
+            return current=>{
+                const td=touches.some(t=>Math.abs(current.t-t.t)<.006);
+                mark(0,this.x(current),[y(current.d)],td);
+                const values=this.selected<this.heightPoints.length?[height(current.h)]:[];
+                if (this.selected<air.length) values.push(vertical(speed(current)));
+                mark(1,this.airX(current),values,td);
+            };
         }
         approach(layout) {
-            const {p,left,right,top,bottom,split,lower,x,current,yLabel,yRight,verticals,mark}=layout;
+            const {p,left,right,top,bottom,split,lower,yLabel,yRight,verticals,mark}=layout;
             const pts=this.points, altitude=v=>v.msl-this.record.elevation;
             const glide=u=>50-u*NM*Math.tan(3*Math.PI/180);
             const axis=this.upper, shown=visible(pts,axis,this.u);
@@ -641,10 +667,16 @@
                 p.trace(pts,this.x,v=>alt(altitude(v)),cyan,2.6,split);
                 p.trace(pts,this.x,v=>gs(v.gs),amber,2);
             });
-            mark(top,split,[alt(altitude(current)),gs(current.gs)]);
-
-            p.title(split+29,'CL offset · ft',[['±2.5°','#c8d6e4',[4,4]],['Track',cyan]],axis);
-            const limit=roundUp(extent(shown,v=>Math.abs(v.d)*1.15,40));
+            // At 1× include both sides of the full reference sector even
+            // for a perfectly centred flight. Narrow the vertical window
+            // faster than the distance axis when inspecting local deviations.
+            // The X axis uses radial distance to THR, not along-track distance.
+            const bound=NM*Math.sin(2.5*Math.PI/180);
+            const sector=-axis.min*bound/(axis.factor*axis.factor);
+            const limit=roundUp(extent(shown,v=>Math.abs(v.d)*1.15,Math.max(40,sector)));
+            const legends=[['Track',cyan]];
+            if (-axis.end*bound<=limit) legends.unshift(['±2.5°','#c8d6e4',[4,4]]);
+            p.title(split+29,'CL offset · ft',legends,axis);
             const y=scale(-limit,limit,lower,bottom);
             verticals(lower,bottom);
             [-limit,0,limit].forEach(v=>{
@@ -652,11 +684,14 @@
                 p.line(left,y(v),right,y(v),v?grid:'#8ea5bc',1,v?null:[7,5]);
             });
             p.clip(left,lower,right,bottom,()=>{
-                const bound=NM*Math.tan(2.5*Math.PI/180);
                 [1,-1].forEach(k=>p.line(left,y(k*axis.start*bound),right,y(k*axis.end*bound),'#c8d6e4',1.25,[4,4]));
                 p.trace(pts,this.x,v=>y(v.d),cyan,2.6);
             });
-            mark(lower,bottom,[y(current.d)]);
+            return current=>{
+                const at=this.x(current);
+                mark(0,at,[alt(altitude(current)),gs(current.gs)]);
+                mark(1,at,[y(current.d)]);
+            };
         }
 
     }

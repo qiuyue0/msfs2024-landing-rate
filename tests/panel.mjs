@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
 import { PreviewDrag } from './drag.mjs';
+import { Simulator } from './simulator.mjs';
+import { touchdown } from './flights.mjs';
 const require=createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const out=fileURLToPath(new URL('../build/screens/',import.meta.url));
@@ -57,6 +59,7 @@ try {
                     range:el('.thr-scale [aria-pressed=true]').textContent,
                     title:el('#thr-chart-title').textContent,readout:el('#thr-readout').textContent,
                     first:marks[0]?.label,axis:marks.filter(t=>t.y===yMax).map(t=>t.label),
+                    offsets:marks.filter(t=>/^[LR] [\d,]+$/.test(t.label)).map(t=>t.label),
                     planTicks:marks.filter(t=>t.y<yMax && t.align==='center').map(t=>[t.label,t.x]),
                     lowerTicks:marks.filter(t=>t.y===yMax && t.align==='center').map(t=>[t.label,t.x])};
             });
@@ -70,7 +73,11 @@ try {
             assert.match(result.readout,app?/To THR/:/Pos\./);
             assert.match(result.first,app?/^Ht/:/^Plan/);
             assert.equal(result.axis.at(-1),app?'NM':'ft');
-            if (app) assert.equal(result.axis[0],range==='8 NM'?'8':'2');
+            if (app) {
+                assert.equal(result.axis[0],range==='8 NM'?'8':'2');
+                const bound=range==='8 NM'?'2,500':'600';
+                assert.deepEqual(result.offsets,['L '+bound,'R '+bound],'The entire ±2.5° sector must fit');
+            }
             else {
                 assert.equal(result.planTicks.at(-1)[0],range==='Full RWY'?'10,827':'3,000','Only the plan changes range');
                 assert.equal(result.axis.at(-2),'3,000','Vertical profile stays at TD zone scale');
@@ -78,6 +85,32 @@ try {
             }
         };
         await step('[data-view=approach]','approach','8 NM');
+        // Hover must move the actual overlay on an unchanged canvas, not
+        // just the numbers below a potentially cached simulator texture.
+        const box=await locate('#thr-plot').boundingBox();
+        const move=async(x,y)=>{
+            const px=box.x+box.width*x;
+            await page.mouse.move(px,box.y+box.height*y);
+            const pos=await page.evaluate(()=>{
+                const readout=document.querySelector('#thr-readout b').textContent;
+                const lines=Array.from(document.querySelectorAll('#thr-plot .thr-sample'),line=>{
+                    const rect=line.getBoundingClientRect();
+                    const dot=line.firstChild.getBoundingClientRect();
+                    return [rect.x, dot.x+dot.width/2];
+                });
+                return {readout,lines};
+            });
+            assert.equal(pos.lines.length,2);
+            for (const line of pos.lines) for(const val of line) assert.ok(Math.abs(val-px)<4,'Cursor out of sync');
+            return parseFloat(pos.readout);
+        };
+        const far=await move(.36,.22);
+        const near=await move(.68,.82);
+        assert.ok(far>near+2 && near>0,'Both approach overlays follow the current sample');
+        await click('#thr-zoom [data-zoom=in]');
+        await page.waitForFunction(()=>window.plotText.some(t=>t.label==='2×'));
+        const zoomLimit=await page.evaluate(()=>window.plotText.find(t=>/^L /.test(t.label)).label);
+        assert.ok(Number(zoomLimit.slice(2).replace(',',''))<2500,'Zoom reveals smaller lateral deviations');
         await step('#thr-close','approach','2 NM');
         await step('#thr-full','approach','8 NM');
         await step('#thr-close','approach','2 NM');
@@ -553,15 +586,21 @@ try {
         window.TemplateElement=class extends HTMLElement { connectedCallback(){} disconnectedCallback(){} };
         window.checkAutoload=()=>{};
         window.Coherent={trigger(...args){window.rect.push(args);}};
-        window.RegisterToolBarListener=()=>({
-            onPanelActiveChange(f){window.toolbarActive=f;},unregister(){}
-        });
+        window.toolbarChanges=[];
+        window.RegisterToolBarListener=ready=>{
+            window.connectToolbar=ready;
+            return {
+                onPanelActiveChange(f){window.toolbarActive=f;},
+                setButtonEnabled(id,enabled){window.toolbarChanges.push([id,enabled]);},
+                unregister(){}
+            };
+        };
         window.RegisterCommBusListener=connected=>{window.connectBus=connected; return {
             on(event,cb){window[event]=cb;},unregister(){},
             callWasm(event,cmd){
                 window.sent.push(cmd);
                 let response=[];
-                if (cmd==='state') response=[state];
+                if (cmd==='state' && !window.holdPoll) response=[state];
                 if (cmd.startsWith('get ')) {
                     response=pages[cmd.split(' ')[1]].slice().reverse();
                     response.unshift(response[0]);  // out of order and a duplicate
@@ -590,16 +629,44 @@ try {
         await page.addScriptTag({content:'window.DragDropHandler='+PreviewDrag.toString()+';'});
         for (const file of files) await page.addScriptTag({content:read(file)});
         assert.deepEqual(await page.evaluate(()=>window.sent),[],'no handshake before view registration');
+        assert.deepEqual(await page.evaluate(()=>window.toolbarChanges),[]);
         await page.evaluate(()=>window.connectBus());
         if(auto) {
+            await page.evaluate(()=>window.connectToolbar());
+            assert.deepEqual(await page.evaluate(()=>window.toolbarChanges),[['PANEL_THRESHOLD_LR_SUMMARY',false]]);
             assert.deepEqual(await page.evaluate(()=>window.sent),['popup-ready']);
             assert.equal(await locate('ingame-ui').isVisible(),false);
             const popup=()=>page.evaluate(s=>window.THRESHOLD_LR_LANDING_V1(JSON.stringify(s)),payload.state.list[0]);
-            await popup();
-            await locate('#thr-summary').waitFor();
-            assert.match(await locate('#thr-summary').innerText(),/−216/);
+            const sim=new Simulator();
+            touchdown(sim,{start:.3,late:15,bounce:true});
+            const [initial]=sim.popups, updates=sim.updates;
+            sim.close();
+            // Send the actual first frame before any state poll returns.
+            const cardValues=()=>locate('#thr-summary .thr-line b').allTextContents();
+            const refine=packet=>page.evaluate(s=>window.THRESHOLD_LR_LANDING_UPDATE_V1(JSON.stringify(s)),packet);
+            await page.evaluate(s=>{
+                window.holdPoll=true;
+                window.THRESHOLD_LR_LANDING_V1(JSON.stringify(s));
+            },initial);
+            assert.ok(await locate('#thr-summary').isVisible());
+            assert.match(await locate('.thr-line-normal span').innerText(),/est\./);
+            assert.deepEqual((await cardValues()).slice(1),['−139','1.00','0']);
+            await refine(updates[0]);
+            assert.equal((await cardValues())[2],'1.27');
+            await refine(updates[1]);
+            assert.equal(await locate('.thr-line-normal span').innerText(),'REL V/S');
+            await page.clock.fastForward(2100);
+            await refine(updates.at(-1));
+            await refine(updates[0]);
+            await page.evaluate(s=>window.THRESHOLD_LR_RESPONSE_V1(JSON.stringify({
+                type:'state',list:[s],phase:'rollout',storage:true,hz:s.hz,active:s.id
+            })),initial);
+            assert.deepEqual(await cardValues(),['−216','−139','1.27','1'],'Late state cannot overwrite bounce and peak');
+            assert.equal(await page.evaluate(()=>window.sent.filter(x=>x==='popup-shown').length),1);
             assert.equal(await page.evaluate(()=>window.sent.some(x=>x.startsWith('get '))),false);
-            await page.clock.fastForward(10100);
+            await page.clock.fastForward(8000);
+            await refine(updates.at(-1));
+            await page.evaluate(()=>{window.holdPoll=false;});
             assert.equal(await locate('#thr-shortcut').isVisible(),true);
             assert.equal(await locate('#thr-summary').isVisible(),false);
             assert.deepEqual(await page.evaluate(()=>window.rect.at(-1)),['size',53,53]);
@@ -615,6 +682,18 @@ try {
             await popup();
         } else {
             await page.evaluate(()=>document.querySelector('ingame-ui').classList.remove('panelInvisible'));
+            assert.deepEqual(await page.evaluate(()=>window.toolbarChanges),[],'Never disable the manual button');
+            await locate('.thr-card-values').waitFor();
+            const manual=await page.evaluate(state=>{
+                const send=s=>window.THRESHOLD_LR_RESPONSE_V1(JSON.stringify(s));
+                send({...state,list:[],active:0});
+                window.THRESHOLD_LR_LANDING_V1(JSON.stringify({...state.list[0],kind:'rollout'}));
+                const result=[document.querySelector('.thr-line-normal b')?.textContent,
+                    document.querySelector('#thr').classList.contains('thr-idle'),window.sent.includes('popup-shown')];
+                send(state);
+                return result;
+            },payload.state);
+            assert.deepEqual(manual,['−216',false,false],'An open manual card updates without a second popup');
         }
         await locate('.thr-card-values').waitFor();
         const card=await locate('ingame-ui').boundingBox();

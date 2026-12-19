@@ -18,7 +18,6 @@ class Recorder {
     double rateStart = -1;
     unsigned ticks = 0;
     bool checkpoint = false, returning = false, hadFrame = false;
-    unsigned announced = 0;
 
     void projectContact(unsigned index) {
         const auto& at = contactPositions[index];
@@ -52,7 +51,6 @@ class Recorder {
         turnedAt = -1;
         returning = false;
         checkpoint = false;
-        announced = 0;
     }
 
     void clearAttempt() {
@@ -194,12 +192,6 @@ class Recorder {
             auto p = runway.project(f.lat, f.lon);
             exited = p.along > runway.length+60 || std::abs(p.right) > runway.width*.5+5;
         }
-        // One summary per landing, after the 1.5 s G window. An early bounce
-        // delays it until ground contact is stable, not one popup per wheel.
-        if (f.time-lastContactTime >= 1.5 && announced != live.id) {
-            announced = live.id;
-            if (book.popup) notice = live;
-        }
         if (f.time-lastContactTime > 1.6 &&
             (exited || f.gs < 18 || elapsed > 210 || (!runway.valid() && elapsed > 30))) {
             finish(Kind::Landing);
@@ -218,7 +210,7 @@ class Recorder {
 
 public:
     Logbook book;
-    Summary live{}, notice{};
+    Summary live{};
     double effectiveHz = 0;
     bool airborne() const { return hadFrame && !prev.onGround; }
     bool ready() const { return hadFrame; }
@@ -237,7 +229,6 @@ public:
         return projectTrack(live, runway, trace, zero);
     }
     void reset() {
-        notice = {};
         if (live.contacts) finish(Kind::Landing);
         else clearAttempt();
         hadFrame = false;

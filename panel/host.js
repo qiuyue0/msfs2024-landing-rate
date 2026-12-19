@@ -1,6 +1,7 @@
 (function () {
     'use strict';
     const manualId='PANEL_THRESHOLD_LR_REPORT';
+    const summaryId='PANEL_THRESHOLD_LR_SUMMARY';
     const request='THRESHOLD_LR_REQUEST_V1';
     const displayTime=10000;
 
@@ -14,15 +15,14 @@
         return window.innerHeight;
     }
 
-    // Both SPBs use the same view. The automatic view has no toolbar button;
-    // it receives one small event, never a stream of flight telemetry.
+    // Both SPBs use the same view. Only the report needs a toolbar button.
     class IngamePanelThresholdLR extends TemplateElement {
         connectedCallback() {
             super.connectedCallback();
             if (this.link) return;
             const frame=this.frame=this.querySelector('ingame-ui');
             const root=this.root=this.querySelector('#thr');
-            this.auto=frame.getAttribute('panel-id')==='PANEL_THRESHOLD_LR_SUMMARY';
+            this.auto=frame.getAttribute('panel-id')===summaryId;
             this.link=new window.ThresholdLRLink(root,(event,payload)=>this.bus.callWasm(event,payload));
             this.link.layout=()=>this.fit();
             // In MSFS a returned listener is not necessarily connected: native
@@ -66,8 +66,13 @@
             g('minimize').addEventListener('click',this.minimize);
             g('shortcut').addEventListener('click',this.restore);
             this.bus.on('THRESHOLD_LR_LANDING_V1',message=>this.present(message));
+            this.bus.on('THRESHOLD_LR_LANDING_UPDATE_V1',message=>this.present(message,true));
             if (this.auto) {
-                this.toolbar=RegisterToolBarListener();
+                // The 2024 toolbar can restore buttonVisible=true even for a
+                // non-managed helper. Hide only its button, not the listener.
+                const toolbar=this.toolbar=RegisterToolBarListener(()=>{
+                    if (this.link && this.toolbar===toolbar) toolbar.setButtonEnabled(summaryId,false);
+                });
                 this.toolbar.onPanelActiveChange((id,active)=>{
                     if (id!==manualId) return;
                     this.manualOpen=active;
@@ -106,15 +111,24 @@
             this.link.resume();
             this.resize();
         }
-        present(raw) {
+        present(raw,update=false) {
             // A minimized manual panel owns its icon. Do not create an
             // automatic duplicate, or open a previously closed manual panel.
-            if (!this.link || this.manualOpen || (!this.auto && !this.shortcut)) return;
+            if (!this.link || this.manualOpen) return;
+            const refresh=update || (!this.auto && !this.shortcut);
+            if (refresh && (!this.link.active || !this.link.panel.folded)) return;
             let record=raw;
             if (typeof record==='string') {
                 try { record=JSON.parse(raw.replace(/\0+$/,'')); } catch (e) { return; }
             }
             if (!record || !record.id || !record.contacts) return;
+            if (refresh) {
+                // A later normal-speed latch, peak or bounce must not steal
+                // focus, restart the countdown or reopen a dismissed card.
+                this.link.panel.updateCard(record,!update);
+                if (!update) this.fit();
+                return;
+            }
             // A user reading an older approach keeps control of that view.
             if (this.link.active && !this.link.panel.folded) return;
             this.keep();

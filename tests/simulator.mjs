@@ -56,6 +56,7 @@ export class Simulator {
     this.fields = [];
     this.messages = [];
     this.popups = [];
+    this.updates = [];
     this.requests = [];
     this.events = {};
     this.t = 0;
@@ -74,13 +75,16 @@ export class Simulator {
       },
       fsCommBusUnregisterOneEvent: () => 1,
       fsCommBusCall: (event, ptr, len, flags) => {
-        if (this.str(event)==='THRESHOLD_LR_LANDING_V1') {
+        const topic=this.str(event);
+        if (topic==='THRESHOLD_LR_LANDING_V1' || topic==='THRESHOLD_LR_LANDING_UPDATE_V1') {
           assert.equal(flags,1);
-          this.popups.push(JSON.parse(this.str(ptr,len)));
+          assert.ok(len<1024,'card must not carry a track');
+          const queue=topic==='THRESHOLD_LR_LANDING_V1'?this.popups:this.updates;
+          queue.push(JSON.parse(this.str(ptr,len)));
           return 1;
         }
-        const ping = this.str(event)==='THRESHOLD_LR_HEALTH_V1';
-        if (!ping) assert.equal(this.str(event), 'THRESHOLD_LR_RESPONSE_V1');
+        const ping = topic==='THRESHOLD_LR_HEALTH_V1';
+        if (!ping) assert.equal(topic, 'THRESHOLD_LR_RESPONSE_V1');
         assert.equal(flags,ping?8:1);
         assert.ok(len < 8192, 'oversize CommBus message');
         this.messages.push(JSON.parse(this.str(ptr, len)));

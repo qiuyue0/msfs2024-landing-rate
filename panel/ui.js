@@ -174,6 +174,21 @@
             this.graph.nav.stop();
             this.loads.nav.stop();
         }
+        updateCard(record,first) {
+            if (!this.follow || !this.state) return;
+            const list=this.state.list, current=list[0];
+            if (current && current.id===record.id) {
+                if (current.rev>=record.rev) return;
+                list[0]=record;
+            } else {
+                // The manual card may still show standby when no runway was
+                // available until touchdown. Only the first event can open it.
+                if (!first) return;
+                list.unshift(record);
+                this.selection=record.id;
+            }
+            this.refreshHeading();
+        }
         refreshHeading() {
             const s=this.state;
             const item=s && s.list.find(r=>r.id===this.selection);
@@ -280,6 +295,10 @@
         status(s) {
             const g=this.get;
             this.connected=true;
+            // An in-flight state reply can predate a pushed touchdown update.
+            const current=this.state && this.state.list[0], next=s.list[0];
+            if (this.folded && current && current.kind==='rollout' && next &&
+                current.id===next.id && current.rev>next.rev) s.list[0]=current;
             this.state=s;
             g('settings').disabled=false;
             g('apply').disabled=false;

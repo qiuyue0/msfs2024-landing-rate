@@ -8,6 +8,9 @@ $definition = [xml](Get-Content -LiteralPath "$PSScriptRoot\..\sdk\PackageDefini
 if ($manifest.package_version -ne $definition.AssetPackage.Version) {
     throw 'Recompile both panel SPBs and the manifest with the SDK before packaging this version.'
 }
+if ($manifest.title -ne $definition.AssetPackage.ItemSettings.Title -or $manifest.title -ne 'Landing Rate') {
+    throw 'Unexpected package title'
+}
 if ($manifest.builder -ne 'Microsoft Flight Simulator 2024' -or $manifest.package_order_hint -ne 'UI_PATCH') {
     throw 'Not a native 2024 UI package'
 }

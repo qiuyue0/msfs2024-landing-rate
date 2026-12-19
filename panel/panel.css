@@ -62,8 +62,8 @@ ingame-ui.thr-frame .resize-handle__x-right:hover { background: rgba(255,255,255
 }
 #thr button:hover, #thr-grip:hover { background-color: rgba(255,255,255,.16); }
 #thr button:active { background-color: rgba(255,255,255,.28); }
-#thr button:focus, #thr-plot:focus, #thr-grip:focus { outline: 2px solid white; outline-offset: -2px; }
-#thr button:focus:not(:focus-visible), #thr-plot:focus:not(:focus-visible) { outline: none; }
+#thr button:focus, #thr-plot:focus, #thr-loads:focus, #thr-grip:focus { outline: 2px solid white; outline-offset: -2px; }
+#thr button:focus:not(:focus-visible), #thr-plot:focus:not(:focus-visible), #thr-loads:focus:not(:focus-visible) { outline: none; }
 #thr button:disabled { opacity: .46; cursor: default; background: none; }
 #thr button svg, #thr .thr-line svg, #thr-grip svg {
     width: var(--icon); height: var(--icon); flex-shrink: 0;
@@ -204,16 +204,31 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
     content: ""; position: absolute; height: 3px; bottom: 0; left: 0; right: 0; background: #89b6ed;
 }
 #thr .thr-chart-head { justify-content: space-between; padding: var(--gap) 0; }
-#thr-chart-title { font-size: var(--body); color: var(--muted); }
+#thr-chart-title { font-size: var(--body); color: var(--muted); min-width: 0; }
 #thr-chart-title b { font-weight: 500; margin-right: var(--gap); color: white; }
 #thr .thr-scale { padding: 0; background: rgba(0,0,0,.27); }
 #thr .thr-scale button { font-size: var(--body); min-height: calc(32px * var(--s)); padding: 0 calc(10px * var(--s)); }
 #thr .thr-scale button[aria-pressed=true], #thr-presets button[aria-pressed=true] {
     background: var(--action); background-image: var(--selected-blue); color: var(--active);
 }
-#thr-plot, #thr-loads { background-color: rgba(28,34,40,.32); }
+#thr .thr-zoom {
+    display: flex; align-items: center; flex-shrink: 0; background: rgba(0,0,0,.2);
+}
+#thr .thr-zoom button {
+    min-width: calc(32px * var(--s)); min-height: calc(32px * var(--s));
+    padding: 0; font-size: var(--small);
+}
+#thr .thr-zoom svg { width: calc(18px * var(--s)); height: calc(18px * var(--s)); stroke-width: 2; pointer-events: none; }
+#thr .thr-zoom span { padding: 0 var(--gap); pointer-events: none; }
+#thr .thr-zoom [data-zoom=reset] { border-left: 1px solid var(--rule); }
+#thr .thr-zoom [data-zoom=reset] svg { display: none; }
+#thr .thr-zoom [data-zoom=reset]:enabled { background: var(--action); background-image: var(--button-blue); }
+#thr .thr-zoom button:enabled:hover { color: #254f8b; background: white; }
+#thr-plot, #thr-loads { background-color: rgba(28,34,40,.32); touch-action: none; }
 #thr-plot { height: var(--plot); position: relative; z-index: 0; overflow: hidden; cursor: crosshair; }
-#thr-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+#thr-canvas, #thr-load-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+#thr .thr-zoomed { cursor: grab; }
+#thr .thr-panning { cursor: grabbing; }
 #thr .thr-cursor { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: var(--gap) 0; }
 #thr-reset { padding: 0; margin-right: var(--gap); }
 #thr-anchor { margin-left: 6px; }
@@ -253,7 +268,9 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 
 /* Flare and load trace. */
 #thr-flare { padding: var(--gap) 0; }
-#thr-loads { width: 100%; height: calc(136px * var(--s)); display: block; margin-top: var(--gap); }
+#thr .thr-load-box { position: relative; margin-top: var(--gap); }
+#thr-loads { width: 100%; height: calc(136px * var(--s)); }
+#thr-load-zoom { position: absolute; top: 0; right: 0; }
 #thr .thr-flare-summary { display: flex; padding: var(--gap) 0; margin: 0; }
 #thr .thr-flare-summary>div { flex: 1; text-align: center; color: var(--muted); font-size: var(--body); white-space: nowrap; }
 #thr .thr-flare-summary b { display: block; color: white; font-size: var(--title); margin-top: 3px; }
@@ -322,8 +339,11 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr.thr-narrow .thr-inbound .thr-extra { display: none; }
 #thr.thr-narrow #thr-chart-title { font-size: var(--small); }
 #thr.thr-narrow #thr-chart-title b { display: block; }
+#thr.thr-narrow .thr-zoom button { min-width: calc(29px * var(--s)); }
+#thr.thr-narrow .thr-zoom [data-zoom=reset] span { display: none; }
+#thr.thr-narrow .thr-zoom [data-zoom=reset] svg { display: block; }
 #thr.thr-narrow:not(.thr-folded) .thr-symbol { display: none; }
-#thr.thr-narrow .thr-scale button { font-size: var(--small); }
+#thr.thr-narrow .thr-scale button { font-size: var(--small); padding: 0 calc(6px * var(--s)); }
 #thr.thr-narrow #thr-readout b { display: block; }
 #thr.thr-narrow .thr-contact button { flex-grow: 1; }
 #thr.thr-narrow #thr-rows button { padding: var(--gap) 2px; }
@@ -331,6 +351,8 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr.thr-mini .thr-symbol, #thr.thr-mini #thr-toggle span, #thr.thr-mini #thr-time,
 #thr.thr-mini #thr-readout>div:nth-child(5), #thr.thr-mini #thr-count { display: none; }
 #thr.thr-mini .thr-tool { min-width: calc(27px * var(--s)); margin-left: 3px; }
+#thr.thr-mini .thr-scale button { padding: 0 calc(4px * var(--s)); }
+#thr.thr-mini .thr-zoom button { min-width: calc(26px * var(--s)); }
 #thr.thr-mini .thr-place-top { font-size: var(--label); }
 #thr.thr-mini .thr-line { font-size: calc(16px * var(--s)); }
 #thr.thr-mini.thr-folded .thr-place-top { font-size: var(--label); }
@@ -344,7 +366,7 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr.thr-mini .thr-value { flex-wrap: wrap; }
 #thr.thr-mini .thr-value small { font-size: calc(12px * var(--s)); margin-left: 2px; }
 #thr.thr-mini #thr-notes { display: block; }
-#thr.thr-mini .thr-note { width: 100%; justify-content: space-between; }
+#thr.thr-mini #thr-notes .thr-note { width: 100%; justify-content: space-between; line-height: 1.4; }
 #thr.thr-mini .thr-tr>span { font-size: var(--small); padding: 0; }
 #thr.thr-mini .thr-flare-summary>div { font-size: var(--small); }
 #thr.thr-mini .thr-flare-summary b { font-size: var(--body); }

@@ -19,7 +19,7 @@ const read = path=>fs.readFileSync(new URL('../panel/'+path,import.meta.url),'ut
 const frame = read('ThresholdLR.html').match(/<ingamepanel-threshold-lr>[\s\S]*<\/ingamepanel-threshold-lr>/)[0];
 const demo = [
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Threshold · Landing analysis</title>',
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Landing Rate · MSFS 2024</title>',
     '<style>',read('panel.css'),
     'body{margin:0;background:linear-gradient(162deg,#82a4c4,#c6dce8 53%,#8b958a 54%,#555d64);background-attachment:fixed;min-height:100vh;color:#d8e9f9;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif}',
     'main{padding:12px;max-width:900px} header{display:flex;align-items:center;justify-content:space-between;height:38px;padding:0 12px;background:#122436}',
@@ -51,5 +51,5 @@ const demo = [
 ].join('\n');
 const dir=new URL('../dist/',import.meta.url);
 fs.mkdirSync(dir,{recursive:true});
-fs.writeFileSync(new URL('Threshold-Preview.html',dir),demo);
+fs.writeFileSync(new URL('Landing-Rate-Preview.html',dir),demo);
 console.log('Built interactive preview using',state.list.length,'isolated approaches.');

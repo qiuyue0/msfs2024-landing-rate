@@ -74,7 +74,7 @@ static void request(const char* data, unsigned size, void* context) {
         // are sent to external SimConnect clients.
         char reply[240];
         int n = std::snprintf(reply,sizeof(reply),
-            R"({"name":"Threshold","version":"0.1.0","airportQuery":"icao","phase":"%s","hz":%u,"sim":%d,"columns":%u,"frames":%u,"runways":%u,"popupReady":%u,"popupShown":%u,"error":%u})",
+            R"({"name":"Landing Rate","version":"0.1.0","airportQuery":"icao","phase":"%s","hz":%u,"sim":%d,"columns":%u,"frames":%u,"runways":%u,"popupReady":%u,"popupShown":%u,"error":%u})",
             m.phase(), rec.book.hz, m.sim != 0, columnCount, m.frames, unsigned(m.nearby.ends.size()/2),
             unsigned(m.popupReady),unsigned(m.popupShown),m.error);
         if (n>0 && unsigned(n)<sizeof(reply))
@@ -135,7 +135,7 @@ static void CALLBACK dispatch(SIMCONNECT_RECV* packet, DWORD size, void* context
     case SIMCONNECT_RECV_ID_EXCEPTION: {
         auto& e = *static_cast<SIMCONNECT_RECV_EXCEPTION*>(packet);
         m.error = unsigned(e.dwException);
-        std::printf("[Threshold] SimConnect exception %lu (send %lu)\n",e.dwException,e.dwSendID);
+        std::printf("[Landing Rate] SimConnect exception %lu (send %lu)\n",e.dwException,e.dwSendID);
         break;
     }
     case SIMCONNECT_RECV_ID_QUIT:
@@ -147,16 +147,16 @@ static void CALLBACK dispatch(SIMCONNECT_RECV* packet, DWORD size, void* context
 
 static void connect(Module& m) {
     m.retry = 5;
-    if (FAILED(SimConnect_Open(&m.sim,"Threshold Landing Rate",nullptr,0,0,0))) {
+    if (FAILED(SimConnect_Open(&m.sim,"Landing Rate",nullptr,0,0,0))) {
         m.sim = 0;
         return;
     }
     for (const auto& c : columns)
         if (FAILED(SimConnect_AddToDataDefinition(m.sim,aircraftDef,c.name,c.unit)))
-            std::printf("[Threshold] Cannot define %s\n",c.name);
+            std::printf("[Landing Rate] Cannot define %s\n",c.name);
     for (auto field : facilityFields)
         if (FAILED(SimConnect_AddToFacilityDefinition(m.sim,airportDef,field)))
-            std::printf("[Threshold] Cannot request %s\n",field);
+            std::printf("[Landing Rate] Cannot request %s\n",field);
     SimConnect_SubscribeToSystemEvent(m.sim,Pause,"Pause_EX1");
     SimConnect_SubscribeToSystemEvent(m.sim,FlightLoaded,"FlightLoaded");
     SimConnect_SubscribeToSystemEvent(m.sim,AircraftLoaded,"AircraftLoaded");
@@ -180,7 +180,7 @@ MSFS_CALLBACK void module_init() {
     module = new Module();
     module->recorder.book.restore();
     if (!fsCommBusRegister(wire::request,request,module))
-        std::puts("[Threshold] Could not register CommBus listener");
+        std::puts("[Landing Rate] Could not register CommBus listener");
     connect(*module);
 }
 

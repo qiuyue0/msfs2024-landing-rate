@@ -28,7 +28,7 @@
                     </svg>
                     <div>
                         <div class="thr-place-top">
-                            <strong id="thr-airport">THRESHOLD</strong>
+                            <strong id="thr-airport">Landing Rate</strong>
                             <b id="thr-runway" hidden></b>
                         </div>
                         <div class="thr-meta"><span id="thr-kind">Landing analysis</span><span id="thr-time"></span></div>
@@ -81,12 +81,13 @@
                     <div id="thr-chart" role="tabpanel">
                         <div class="thr-chart-head nodrag">
                             <div id="thr-chart-title"></div>
+                            <div id="thr-zoom" class="thr-zoom" role="group" aria-label="Profile zoom"></div>
                             <div class="thr-scale" role="group" aria-label="Range">
                                 <button id="thr-full" aria-pressed="false">Full RWY</button>
                                 <button id="thr-close" aria-pressed="true">TD zone</button>
                             </div>
                         </div>
-                        <div id="thr-plot" tabindex="0" role="slider" aria-label="Use the arrow keys to inspect a sample. Enter resets the cursor.">
+                        <div id="thr-plot" class="nodrag" tabindex="0" role="slider" aria-label="Arrow keys inspect samples. Enter returns to the anchor. Plus and minus zoom. Zero resets zoom.">
                             <canvas id="thr-canvas" aria-hidden="true"></canvas>
                         </div>
                         <div class="thr-cursor">
@@ -98,7 +99,16 @@
                         </div>
                         <div id="thr-notes"></div>
                     </div>
-                    <div id="thr-flare" role="tabpanel" hidden></div>
+                    <div id="thr-flare" role="tabpanel" hidden>
+                        <div id="thr-flare-stats" class="thr-flare-summary"></div>
+                        <div class="thr-load-box nodrag">
+                            <div id="thr-loads" tabindex="0" role="img" aria-label="G force over time">
+                                <canvas id="thr-load-canvas" aria-hidden="true"></canvas>
+                            </div>
+                            <div id="thr-load-zoom" class="thr-zoom" role="group" aria-label="G force zoom"></div>
+                        </div>
+                        <div id="thr-flare-data"></div>
+                    </div>
                     <div id="thr-unavailable" hidden></div>
                 </div>
             </div>

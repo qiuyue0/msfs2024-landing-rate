@@ -48,7 +48,7 @@ static void CALLBACK receive(SIMCONNECT_RECV* packet, DWORD size, void*) {
             replied = true;
             char expected[32];
             snprintf(expected,sizeof(expected),"\"columns\":%u",columnCount);
-            installed = strstr(msg,"\"name\":\"Threshold\"") && strstr(msg,"\"sim\":1")
+            installed = strstr(msg,"\"name\":\"Landing Rate\"") && strstr(msg,"\"sim\":1")
                 && strstr(msg,expected) && strstr(msg,"\"error\":0");
             current = installed && strstr(msg,"\"airportQuery\":\"icao\"") &&
                 strstr(msg,"\"version\":\"0.1.0\"") && strstr(msg,"\"runways\":");
@@ -130,7 +130,7 @@ static void CALLBACK receive(SIMCONNECT_RECV* packet, DWORD size, void*) {
         } else if (d->Type == SIMCONNECT_FACILITY_DATA_PAVEMENT && bytes >= sizeof(Pavement)) {
             Pavement p;
             memcpy(&p, &d->Data, sizeof(p));
-            printf("Threshold %.1f m, enabled=%d", p.lengthM, p.enabled);
+            printf("Runway threshold %.1f m, enabled=%d", p.lengthM, p.enabled);
             ++ends;
         }
         puts("");
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
     const bool parked = argc == 2 && !std::strcmp(argv[1],"--parked");
     const bool stateOnly = parked || (argc == 2 && !std::strcmp(argv[1],"--state"));
     HANDLE sim = nullptr;
-    const HRESULT hr = SimConnect_Open(&sim, "Threshold / read-only SDK test", nullptr, 0, nullptr,
+    const HRESULT hr = SimConnect_Open(&sim, "Landing Rate / read-only SDK test", nullptr, 0, nullptr,
                                        SIMCONNECT_OPEN_CONFIGINDEX_LOCAL);
     if (FAILED(hr)) {
         printf("Local SimConnect not available (HRESULT 0x%08lX).\n", (DWORD)hr);
@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
     if (stateOnly) return flying<0 || camera<0 || !replied || errors;
     printf("Frames=%u dt=%.3fs, airports=%u runways=%u ends=%u errors=%u\n",
            frames, frames ? last-start : 0, lists, runways, ends, errors);
-    if (!installed) puts("No healthy Threshold WASM reply.");
+    if (!installed) puts("No healthy Landing Rate WASM reply.");
     if (replied && !current) puts("In-memory recorder did not report a healthy version 0.1.0 and ICAO reader.");
     if (!flying && (!frames || !lists)) puts("Menu: live aircraft / nearby airports still require a flight.");
     return errors || !current || !done || !runways || ends != 2 * runways ||

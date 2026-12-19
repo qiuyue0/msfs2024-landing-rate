@@ -11,7 +11,7 @@ const short = {start:.3, fps:50};
 test('the SimConnect installation probe confirms a loaded module without exposing the logbook', () => {
   const sim=new Simulator();
   sim.event('Sim',0);
-  assert.deepEqual(sim.ask('ping')[0],{name:'Threshold',version:'0.1.0',airportQuery:'icao',phase:'menu',hz:30,
+  assert.deepEqual(sim.ask('ping')[0],{name:'Landing Rate',version:'0.1.0',airportQuery:'icao',phase:'menu',hz:30,
     sim:1,columns:24,frames:0,runways:0,popupReady:0,popupShown:0,error:0});
   sim.close();
 });

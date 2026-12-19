@@ -22,7 +22,7 @@ try {
         await page.evaluate(intercept=>{
             if (intercept) {
                 window.blockClick=e=>{
-                    if (e.target.closest('.thr-tabs,.thr-scale') && !document.querySelector('#thr-chart').hidden)
+                    if (e.target.closest('.thr-tabs,.thr-scale,.thr-zoom') && !document.querySelector('#thr-chart').hidden)
                         e.stopImmediatePropagation();
                 };
                 document.addEventListener('click',window.blockClick,true);
@@ -89,6 +89,12 @@ try {
         await step('#thr-full','approach','8 NM');
         await step('[data-view=runway]','runway','Full RWY');
         await step('#thr-close','runway','TD zone');
+        // A consumed click must not drop a step; a normal down + click
+        // must not apply the step twice. Inspect the actual painted titles.
+        await click('#thr-zoom [data-zoom=in]');
+        await page.waitForFunction(()=>window.plotText.filter(t=>t.label==='2×').length===2);
+        await click('#thr-zoom [data-zoom=reset]');
+        await page.waitForFunction(()=>window.plotText.every(t=>!String(t.label).includes('×')));
         const ticks=await page.evaluate(()=>{
             document.removeEventListener('click',window.blockClick,true);
             CanvasRenderingContext2D.prototype.fillText=window.previousText;
@@ -222,6 +228,114 @@ try {
             [3000,3000,2,true,true]    // no made-up samples after recording ends
         ]);
     }
+    async function checkZoom() {
+        const tick=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const read=()=>page.evaluate(()=>{
+            const {graph:g,loads}=document.querySelector('ingamepanel-threshold-lr').link.panel;
+            const bounds=w=>[w.start,w.end,w.factor].map(x=>Number(x.toFixed(6)));
+            return {top:bounds(g.upper),bottom:bounds(g.lower),linked:g.upper===g.lower,
+                locked:g.locked,point:g.u(g.points[g.selected]),time:loads.record?bounds(loads.time):null};
+        });
+        const wheel=async(selector,ratio,y,delta)=>{
+            const [x,py]=await locate(selector).evaluate((el,[ratio,y])=>{
+                const panel=document.querySelector('ingamepanel-threshold-lr').link.panel;
+                const nav=(el.id==='thr-plot'?panel.graph:panel.loads).nav;
+                const box=el.getBoundingClientRect();
+                window.oldSurface=el.querySelector('canvas');
+                return [box.x+nav.left+ratio*nav.width,box.y+y*box.height];
+            },[ratio,y]);
+            await page.mouse.move(x,py);
+            await page.mouse.wheel(0,delta);
+            await page.waitForFunction(()=>!window.oldSurface.isConnected);
+            return [x,py];
+        };
+        const pan=async([x,y],dx)=>{
+            await page.mouse.move(x,y);
+            await page.mouse.down();
+            await page.mouse.move(x+dx,y,{steps:4});
+            await page.mouse.up();
+            await tick();
+        };
+        const plot=locate('#thr-plot'), zoom='#thr-zoom [data-zoom=';
+        assert.ok(await locate(zoom+'reset]').isDisabled());
+        const original=await locate('#thr-canvas').evaluate(c=>c.toDataURL());
+        await click(zoom+'in]');
+        await tick();
+        const td=await read();
+        assert.deepEqual(td.top,[840,2340,2],'Zoom around TD, not the middle of the runway');
+        assert.ok(td.linked);
+        assert.notEqual(await locate('#thr-canvas').evaluate(c=>c.toDataURL()),original);
+        await click(zoom+'reset]');
+        await tick();
+        assert.equal(await locate('#thr-canvas').evaluate(c=>c.toDataURL()),original,'Reset restores the painted profile');
+        const point=await wheel('#thr-plot',.25,.78,-100);
+        const zone=await read();
+        assert.ok(zone.linked && Math.abs(zone.bottom[0]-375)<8,'Zoom at the pointer on either plot');
+        await pan(point,50);
+        const moved=await read();
+        assert.ok(!moved.locked && moved.top[0]<zone.top[0],'Panning must not pin a sample');
+        assert.deepEqual(moved.top,moved.bottom);
+        await click('#thr-full');
+        assert.deepEqual((await read()).bottom,moved.bottom);
+        const upper=await wheel('#thr-plot',.45,.25,-100);
+        assert.equal((await read()).top[2],2);
+        assert.deepEqual((await read()).bottom,moved.bottom,'Full RWY zoom must not change the vertical profile');
+        await page.mouse.dblclick(...upper);
+        await tick();
+        const full=await read();
+        assert.deepEqual(full.top,[0,10827,1]);
+        assert.ok(!full.locked);
+        assert.deepEqual(full.bottom,moved.bottom);
+        await wheel('#thr-plot',.5,.78,100);
+        assert.deepEqual((await read()).bottom,[0,3000,1]);
+        await click('#thr-close');
+        for(let i=0;i<5;i++) await plot.press('=');
+        await tick();
+        assert.equal((await read()).top[2],16);
+        assert.ok(await locate(zoom+'in]').isDisabled());
+        await plot.press('Home');
+        await tick();
+        assert.equal((await read()).top[0],0,'Keyboard inspection reveals off-screen samples');
+        await click('#thr-reset');
+        await tick();
+        const anchor=await read();
+        assert.ok(!anchor.locked && anchor.top[0]<anchor.point && anchor.top[1]>anchor.point && anchor.top[2]===16);
+        await plot.press('-');
+        await tick();
+        assert.equal((await read()).bottom[2],8);
+        await plot.press('0');
+        await tick();
+        await click('[data-view=approach]');
+        const app=await wheel('#thr-plot',.75,.2,-100);
+        const approach=await read();
+        assert.ok(approach.linked && approach.top[2]===2);
+        await pan(app,-350);
+        assert.deepEqual((await read()).bottom,[-4,0,2],'Pan stops at the threshold');
+        await click('#thr-close');
+        assert.deepEqual((await read()).top,[-2,0,1]);
+        await click(zoom+'in]');
+        await tick();
+        assert.deepEqual((await read()).top,[-1,0,2]);
+        await click('#thr-full');
+        assert.deepEqual((await read()).top,[-8,0,1]);
+        await click('[data-view=flare]');
+        const load=await wheel('#thr-loads',.5,.6,-100);
+        await pan(load,55);
+        const time=(await read()).time;
+        assert.ok(time[0]<-.375 && time[2]===2);
+        await click('#thr-load-zoom [data-zoom=in]');
+        await tick();
+        assert.equal((await read()).time[2],4);
+        await click('[data-view=runway]');
+        assert.deepEqual((await read()).bottom,[0,3000,1]);
+        await click('[data-view=flare]');
+        assert.equal((await read()).time[2],4,'Tab changes keep separate zoom levels');
+        await click('#thr-load-zoom [data-zoom=reset]');
+        await tick();
+        assert.deepEqual((await read()).time,[-1,1.5,1]);
+        await click('[data-view=runway]');
+        console.log('Profile zoom, reset, pan, pointer and keyboard checks passed');
+    }
     async function capture(name,width,height) {
         if(width) await page.setViewportSize({width,height});
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
@@ -233,9 +347,11 @@ try {
         });
         console.log(name,state);
         assert.ok(state.content <= state.width+1,'Main content too wide: '+name);
+        if (name==='minimum') assert.ok(state.scroll<=state.main+1,'Zoom controls pushed the rollout below the window');
     }
     page.setDefaultTimeout(4500);
-    await page.goto(new URL('../dist/Threshold-Preview.html',import.meta.url).href);
+    await page.goto(new URL('../dist/Landing-Rate-Preview.html',import.meta.url).href);
+    assert.equal(await page.title(),'Landing Rate · MSFS 2024');
     await locate('.thr-card-values').waitFor();
     // Prevent Chromium changing raster backends halfway through the pixel comparisons.
     await page.evaluate(()=>{
@@ -287,6 +403,7 @@ try {
     assert.match(await locate('#thr-metrics').innerText(),/1\.27/);
     assert.match(await locate('#thr-readout').innerText(),/ABS V\/S\s+−139 fpm/);
     await capture('runway');
+    await checkZoom();
     const grip=locate('#thr-grip');
     const size=(await locate('ingame-ui').boundingBox()).height;
     await grip.press('ArrowUp');
@@ -377,6 +494,19 @@ try {
     await checkSignedScale(true);
     await checkZoneLimits();
     await capture('bounce');
+    // A zoom centred on the second contact can hide the first one. Jumping
+    // back must bring the first marker into view, without losing the zoom.
+    await click('#thr-close');
+    for(let i=0;i<4;i++) await plot.press('=');
+    await page.waitForFunction(()=>document.querySelector('#thr-zoom [data-zoom=in]').disabled);
+    const contactInView=()=>page.evaluate(()=>{
+        const g=document.querySelector('ingamepanel-threshold-lr').link.panel.graph;
+        return [g.lower.factor,...g.record.touches.map(t=>g.lower.contains(t.s))];
+    });
+    assert.deepEqual(await contactInView(),[16,false,true]);
+    await click('.thr-contact button:first-child');
+    assert.deepEqual(await contactInView(),[16,true,false]);
+    await click('#thr-full');
     await click('#thr-settings');
     await click('#thr-popup');
     assert.equal(await locate('#thr-popup').getAttribute('aria-checked'),'false');
@@ -390,6 +520,7 @@ try {
     await click('.thr-follow');
     await page.waitForFunction(()=>document.querySelector('#thr-runway').innerText==='18R');
     await click('#thr-close');
+    assert.ok(await locate('#thr-zoom [data-zoom=reset]').isDisabled(),'History entries start with their own range');
     await capture('narrow',465,802);
     await capture('small',375,785);
     await click('[data-view=approach]');

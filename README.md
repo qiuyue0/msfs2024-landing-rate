@@ -1,8 +1,10 @@
-# Threshold · Landing Rate for MSFS 2024
+# Landing Rate for MSFS 2024
 
-Threshold records the last **8 NM** of your approach in the background, even with the toolbar panel closed. After touchdown, a small summary shows runway-relative and absolute vertical speed, peak G and bounce count.
+Landing Rate records the last **8 NM** of your approach in the background, even with the toolbar panel closed. After touchdown, a small summary shows runway-relative and absolute vertical speed, peak G and bounce count.
 
-Expand the summary to review your runway track, local slope at touchdown and the final 50 ft of the flare. Go-arounds get their own history entries. You can keep the last eight attempts and set the sampling rate from 1 to 30 Hz.
+Expand the summary to review your runway track, local slope at touchdown and the final 50 ft of the flare. Zoom with the mouse wheel or **− / +**, drag to pan, and double-click a chart or select **Reset** to restore its range.
+
+History keeps the last eight attempts, counting each go-around separately. You can set the sampling rate from 1 to 30 Hz.
 
 ## Installation
 

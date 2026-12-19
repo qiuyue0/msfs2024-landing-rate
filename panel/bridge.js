@@ -31,6 +31,7 @@
             this.active=false;
             clearInterval(this.timer);
             this.pending=null;
+            this.panel.stopPan();
             this.panel.close();
         }
         fold(value) {

@@ -83,15 +83,14 @@
         return null;
     }
 
-    function flare(r) {
+    function flare(r,get) {
         const td=r.touches[0], start=crossing(r,50);
         const reduction=start && start.vs<-10 ? 100*(1-Math.abs(td.vs/start.vs)) : null;
-        let html='<div class="thr-flare-summary">'+
-            metric('Flare',start?str(-start.t,1)+' s':'—')+
+        get('flare-stats').innerHTML=metric('Flare',start?str(-start.t,1)+' s':'—')+
             metric('Δ Pitch',start?sign(td.pitch-start.pitch,1)+'°':'—')+
-            metric('Sink arrest',reduction==null?'—':str(reduction)+'%')+'</div>'+
-            '<canvas id="thr-loads" role="img" aria-label="Load trace, first peak '+str(td.g,2)+' G"></canvas>'+
-            '<div class="thr-explain">Peak at TD + '+str(td.peakDelay,2)+' s · 1.5 s max per contact.</div>';
+            metric('Sink arrest',reduction==null?'—':str(reduction)+'%');
+        get('loads').setAttribute('aria-label','Load trace, first peak '+str(td.g,2)+' G. Plus and minus zoom. Zero resets zoom.');
+        let html='<div class="thr-explain">Peak at TD + '+str(td.peakDelay,2)+' s · 1.5 s max per contact.</div>';
         const row=(values,tag)=>'<div class="thr-tr" role="row">'+values.map(v=>'<span role="'+tag+'">'+v+'</span>').join('')+'</div>';
         html+='<div class="thr-table" role="table" aria-label="Last 50 ft">'+
             row(['AGL ft','V/S fpm','Pitch °','IAS kt','To TD s'],'columnheader');
@@ -100,7 +99,7 @@
             html+=row(p?[height||'TD',sign(p.vs),sign(p.pitch,1),str(p.ias),str(-p.t,1)]:
                           [height,'—','—','—','—'],'cell');
         }
-        return html+'</div>';
+        get('flare-data').innerHTML=html+'</div>';
     }
 
     class Panel {
@@ -120,7 +119,8 @@
             this.connected=false;
             this.folded=true;
             this.scale=1;
-            this.graph=new window.ThresholdLRGraph(get('plot'),(pt,a,r)=>this.readout(pt,a,r));
+            this.graph=new window.ThresholdLRGraph(get('plot'),get('zoom'),(pt,a,r)=>this.readout(pt,a,r));
+            this.loads=new window.ThresholdLRGraph.Loads(get('loads'),get('load-zoom'));
             this.tabs=Array.from(root.querySelectorAll('[data-view]'));
             this.tabs.forEach(button=>bindChoice(button,()=>{
                 const view=button.getAttribute('data-view');
@@ -160,6 +160,7 @@
         }
         fold(value) {
             this.close();
+            if (value) this.stopPan();
             this.folded=value;
             this.root.classList.toggle('thr-folded',value);
             const b=this.get('toggle');
@@ -168,6 +169,10 @@
             b.title=b.getAttribute('aria-label');
             text(b.querySelector('span'),value?'Expand':'Summary');
             this.refreshHeading();
+        }
+        stopPan() {
+            this.graph.nav.stop();
+            this.loads.nav.stop();
         }
         refreshHeading() {
             const s=this.state;
@@ -204,7 +209,7 @@
                 const panel=this.get('detail'), plot=this.get('loads');
                 const available=panel.parentElement.clientHeight-panel.offsetHeight+plot.offsetHeight-2;
                 plot.style.height=Math.max(Math.round(106*this.scale),available)+'px';
-                window.ThresholdLRGraph.loads(plot,this.record,this.scale);
+                this.loads.draw(this.scale);
             }
         }
         open(name) {
@@ -345,16 +350,19 @@
         showView() {
             if (!this.record) return;
             const g=this.get, r=this.record, td=r.touches[0], app=this.view==='approach';
+            if (this.view!==this.previousView) this.stopPan();
+            this.previousView=this.view;
             this.tabs.forEach(b=>b.setAttribute('aria-selected',String(this.view===b.getAttribute('data-view'))));
             show(g('unavailable'),false);
             if (this.view==='flare') {
                 if (!td) return this.unavailable('No touchdown',r.kind==='missed'?'Go-around recorded.':'The last 50 ft will appear after touchdown.');
                 show(g('flare'),true); show(g('chart'),false);
-                g('flare').innerHTML=flare(r);
+                flare(r,g);
+                this.loads.set(r);
                 this.resize();
                 return;
             }
-            if (!r.length) return this.unavailable('RWY unknown','Threshold not found. TD rates and flare data are still available.');
+            if (!r.length) return this.unavailable('RWY unknown','Runway threshold not found. TD rates and flare data are still available.');
             const hasData=r.path.some(p=>app?p.s<0:p.s>=0);
             if (!hasData) {
                 if (app) return this.unavailable('No final approach data','This track starts past the threshold.');

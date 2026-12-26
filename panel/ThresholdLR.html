@@ -122,12 +122,21 @@
             <div id="thr-guide" hidden><span></span></div>
             <div id="thr-shade" hidden>
                 <div id="thr-book" role="dialog" aria-label="History" hidden>
-                    <div class="thr-dialog-head"><h2>History</h2><button data-dismiss aria-label="Close history">×</button></div>
+                    <div class="thr-dialog-head">
+                        <h2>History</h2>
+                        <div id="thr-pages" hidden>
+                            <button id="thr-newer" aria-label="Newer entries">‹</button>
+                            <span id="thr-page" aria-live="polite"></span>
+                            <button id="thr-older" aria-label="Older entries">›</button>
+                        </div>
+                        <button data-dismiss aria-label="Close history">×</button>
+                    </div>
                     <div id="thr-rows"></div>
                 </div>
                 <div id="thr-config" role="dialog" aria-label="Recorder settings" hidden>
-                    <div class="thr-dialog-head"><h2>Sample rate</h2><button data-dismiss aria-label="Close settings">×</button></div>
+                    <div class="thr-dialog-head"><h2>Settings</h2><button data-dismiss aria-label="Close settings">×</button></div>
                     <div class="thr-step">
+                        <span>Sample rate</span>
                         <button id="thr-minus" aria-label="Decrease by 1 Hz">−</button>
                         <strong id="thr-frequency"></strong>
                         <button id="thr-plus" aria-label="Increase by 1 Hz">+</button>
@@ -136,7 +145,17 @@
                         <button data-hz="5">5</button><button data-hz="10">10</button><button data-hz="15">15</button><button data-hz="20">20</button><button data-hz="30">30</button>
                     </div>
                     <p id="thr-effective"></p>
-                    <p>Recording continues with the panel closed. Actual Hz depends on sim FPS and sim rate.</p>
+                    <div class="thr-distance">
+                        <span>Runway distance<small>Includes centerline offset</small></span>
+                        <div class="thr-scale" role="group" aria-label="Runway distance">
+                            <button data-distance="ft" aria-label="Feet" aria-pressed="true">ft</button>
+                            <button data-distance="m" aria-label="Meters" aria-pressed="false">m</button>
+                        </div>
+                    </div>
+                    <button id="thr-replay" role="switch" aria-checked="false">
+                        <span>Replay mode<small>Pause recording and popups until switched off.</small></span>
+                        <i aria-hidden="true"></i>
+                    </button>
                     <button id="thr-popup" role="switch" aria-checked="true">
                         <span>Auto-show on touchdown<small>Minimize after 10 s unless expanded.</small></span>
                         <i aria-hidden="true"></i>

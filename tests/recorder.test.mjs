@@ -11,7 +11,7 @@ const short = {start:.3, fps:50};
 test('the SimConnect installation probe confirms a loaded module without exposing the logbook', () => {
   const sim=new Simulator();
   sim.event('Sim',0);
-  assert.deepEqual(sim.ask('ping')[0],{name:'Landing Rate',version:'0.1.0',airportQuery:'icao',phase:'menu',hz:30,
+  assert.deepEqual(sim.ask('ping')[0],{name:'Landing Rate',version:'0.1.1',airportQuery:'icao',phase:'menu',hz:30,
     sim:1,columns:24,frames:0,runways:0,popupReady:0,popupShown:0,error:0});
   sim.close();
 });
@@ -323,6 +323,7 @@ test('first-release files survive the added wind and sideslip fields without fak
   assert.equal(legacy.wind,undefined);
   assert.equal(again.state().hz,12);
   assert.equal(again.state().popup,true);
+  assert.equal(again.state().runwayMeters,false);
   assert.equal(again.popups.length,0);
   again.close();
 });
@@ -390,7 +391,82 @@ test('pause / slew / relocation / reload / taxi do not splice flights or create 
   sim.close();
 });
 
-test('checkpoint is readable before shutdown, bounded logbook ignores partial writes', () => {
+test('runway units persist without changing samples, popup settings or a live report', () => {
+  const original=new Simulator();
+  original.close();
+  writeFileSync(join(original.dir,'threshold-hz.txt'),'15 0\n');
+  const sim=new Simulator({dir:original.dir});
+  assert.deepEqual([sim.state().hz,sim.state().popup,sim.state().runwayMeters],[15,false,false]);
+  touchdown(sim,{...short,stop:'air'});
+  const before=sim.record(), actual=sim.state().actual;
+  const [state]=sim.ask('config 15 0 1 0');
+  assert.equal(state.runwayMeters,true);
+  assert.equal(state.actual,actual);
+  assert.deepEqual(sim.record(),before);
+  sim.ask('config 12 1');
+  sim.ask('hz 10');
+  sim.ask('config 20 1 2 0');
+  sim.close();
+  const again=new Simulator({dir:sim.dir});
+  assert.deepEqual([again.state().hz,again.state().popup,again.state().runwayMeters],[10,true,true]);
+  again.close();
+});
+
+test('Replay mode blocks playback frames, contacts, notifications and writes across time jumps', () => {
+  const sim=new Simulator();
+  touchdown(sim,short);
+  const saved=sim.record(), file=join(sim.dir,'threshold-1.dat');
+  const bytes=readFileSync(file);
+  sim.event('FlightLoaded');
+  touchdown(sim,{...short,stop:'air'});
+  assert.equal(sim.state().phase,'approach');
+  const [paused]=sim.ask('config 30 1 0 1');
+  assert.equal(paused.phase,'replay');
+  assert.equal(paused.active,0);
+  assert.equal(paused.total,1);
+  assert.equal(paused.popup,true);
+  const notifications=[sim.popups.length,sim.updates.length];
+  const writes=sim.flog.length;
+  sim.frame({time:1,h:0});
+  for(const evt of ['FlightLoaded','PositionChanged','AircraftLoaded']) {
+    sim.event(evt);
+    touchdown(sim,{...short,bounce:true});
+    missed(sim,{start:.25});
+  }
+  assert.equal(sim.flog.length,writes,'no playback writes');
+  assert.deepEqual([sim.popups.length,sim.updates.length],notifications);
+  assert.equal(sim.state().phase,'replay');
+  assert.deepEqual(sim.record(),saved);
+  assert.deepEqual(readFileSync(file),bytes);
+  sim.ask('config 30 1 0 0');
+  sim.frame({h:0,s:1250});
+  assert.equal(sim.state().total,1,'the first frame after replay cannot be a new touchdown');
+  touchdown(sim,{...short,rate:251});
+  assert.equal(sim.state().total,2);
+  assert.equal(sim.record().rate,-251);
+  assert.equal(sim.popups.length,2);
+  sim.close();
+});
+
+test('entering replay saves a real touchdown during rollout and restarting the module resumes recording', () => {
+  const sim=new Simulator();
+  touchdown(sim,{...short,stop:'checkpoint'});
+  const real=sim.record();
+  assert.equal(real.kind,'rollout');
+  sim.ask('config 30 1 1 1');
+  assert.equal(sim.record().kind,'landing');
+  assert.deepEqual(sim.record().path,real.path);
+  touchdown(sim,{...short,rate:400});
+  sim.close();
+  const again=new Simulator({dir:sim.dir});
+  assert.notEqual(again.state().phase,'replay');
+  assert.equal(again.state().runwayMeters,true);
+  assert.equal(again.state().total,1);
+  assert.equal(again.record().rate,real.rate);
+  again.close();
+});
+
+test('checkpoint is readable before shutdown, older pages ignore partial writes', () => {
   const sim=new Simulator();
   touchdown(sim,{...short,stop:'checkpoint'});
   assert.equal(sim.state().phase,'rollout');
@@ -407,7 +483,66 @@ test('checkpoint is readable before shutdown, bounded logbook ignores partial wr
   const bytes=readFileSync(file);
   writeFileSync(file,bytes.subarray(0,bytes.length-2));
   const reload=new Simulator({dir:sim.dir});
-  assert.equal(reload.state().list.length,7);
-  assert.equal(reload.record().rate,-144);
+  assert.equal(reload.state().total,10);
+  assert.equal(reload.state().list.length,8);
+  assert.deepEqual(reload.ask('history 8')[0].list.map(r=>r.id),[2,1]);
+  assert.equal(reload.record().rate,-145);
+  assert.deepEqual(reload.ask('get 3'),[{type:'unavailable',id:3}]);
   reload.close();
+});
+
+test('an old eight-slot ring grows to 100, pages newest first, then evicts only the oldest across ID gaps', () => {
+  const first=new Simulator();
+  touchdown(first,short);
+  first.close();
+  const file=slot=>join(first.dir,'threshold-'+slot+'.dat');
+  const data=readFileSync(file(1));
+  for(let id=93;id<=100;id++) {
+    data.writeUInt32LE(id,8);
+    writeFileSync(file(id%8),data);
+  }
+  const sim=new Simulator({dir:first.dir});
+  assert.deepEqual(sim.state().list.map(r=>r.id),[100,99,98,97,96,95,94,93]);
+  const oldest=sim.record(93);
+  sim.ask('hz 1');
+  for (let i=0;i<92;i++) {
+    sim.event('FlightLoaded');
+    if (i===10) {
+      touchdown(sim,{...short,stop:'air'});
+      sim.event('FlightLoaded'); // an abandoned approach leaves a gap in IDs
+    }
+    touchdown(sim,{...short,rate:121+i,fps:10});
+  }
+  assert.equal(sim.state().total,100);
+  assert.deepEqual(sim.record(93),oldest);
+  sim.close();
+  const again=new Simulator({dir:first.dir});
+  const ids=[];
+  for(let offset=0;offset<100;offset+=8) {
+    const [page]=again.ask('history '+offset);
+    assert.equal(page.offset,offset);
+    assert.equal(page.total,100);
+    assert.ok(page.list.length<=8);
+    ids.push(...page.list.map(r=>r.id));
+  }
+  assert.equal(ids.length,100);
+  assert.ok(ids.every((id,i)=>!i || id<ids[i-1]));
+  assert.deepEqual(ids.slice(-8),[100,99,98,97,96,95,94,93]);
+  assert.deepEqual(again.record(93),oldest);
+  assert.equal(again.record().rate,-212);
+  again.ask('config 1 1 0 1');
+  touchdown(again,short);
+  assert.equal(again.state().oldest,93);
+  again.ask('config 1 1 0 0');
+  touchdown(again,{...short,rate:220,stop:'checkpoint'});
+  assert.equal(again.state().oldest,94);
+  assert.equal(again.state().total,100);
+  again.close();
+  const last=new Simulator({dir:first.dir});
+  assert.equal(last.state().total,100);
+  assert.equal(last.record().rate,-220);
+  assert.equal(last.ask('get 93')[0].type,'unavailable');
+  assert.equal(last.record(94).rate,oldest.rate);
+  assert.deepEqual(last.ask('history 100')[0].list,[]);
+  last.close();
 });

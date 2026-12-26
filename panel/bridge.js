@@ -9,7 +9,8 @@
             this.active=false;
             this.pending=null;
             this.panel=new window.ThresholdLRPanel(root,id=>this.fetch(id),
-                (hz,popup)=>this.send('config '+hz+' '+Number(popup)));
+                (hz,popup,meters,replay)=>this.send('config '+[hz,+popup,+meters,+replay].join(' ')),
+                offset=>this.send('history '+offset));
         }
         send(payload) {
             if (!this.active) return;
@@ -55,6 +56,7 @@
         }
         fetch(id) {
             if (!id) return;
+            this.missing=0;
             if (!this.panel.record || this.panel.record.id!==id) this.panel.loading();
             this.pending={id,rev:-1,when:Date.now(),parts:[],count:0};
             this.send('get '+id);
@@ -66,6 +68,10 @@
                 try { data=JSON.parse(data.replace(/\0+$/,'')); } catch (e) { return; }
             }
             if (!data) return;
+            if (data.type==='history' && Array.isArray(data.list)) {
+                this.panel.showPage(data);
+                return;
+            }
             if (data.type==='state' && Array.isArray(data.list)) {
                 this.lastReply=Date.now();
                 const id=this.panel.status(data);
@@ -75,8 +81,8 @@
                     if (this.layout) this.layout();
                     return;
                 }
-                const brief=data.list.find(item=>item.id===id);
-                if (!brief) { this.pending=null; return; }
+                const brief=this.panel.selectedItem();
+                if (!brief || this.missing===id) { this.pending=null; return; }
                 const got=this.panel.record;
                 if (got && got.id===id && got.rev>=brief.rev && !this.pending) return;
                 if (!this.pending || this.pending.id!==id || Date.now()-this.pending.when>2400)
@@ -84,6 +90,12 @@
                 return;
             }
             const assembling=this.pending;
+            if (data.type==='unavailable' && assembling && data.id===assembling.id) {
+                this.pending=null;
+                this.missing=data.id;
+                this.panel.missingReport();
+                return;
+            }
             if (data.type!=='page' || this.panel.folded || !assembling || data.id!==assembling.id ||
                 data.id!==this.panel.selection || data.rev<assembling.rev ||
                 data.i<0 || data.i>=data.pages || data.pages>1000 || !Array.isArray(data.points)) return;

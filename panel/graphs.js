@@ -19,13 +19,16 @@
     }
     const extent = (points, get, initial) => points.reduce((v,p) => Math.max(v,get(p)),initial);
     // Label the actual far edge, not the last convenient multiple below it.
-    function distanceTicks(min,max,width) {
+    function distanceTicks(axis,width,factor) {
+        // Choose round steps in the displayed unit, then put the ticks back
+        // in feet so all geometry, mouse coordinates and zoom stay unchanged.
+        const min=axis.start*factor, max=axis.end*factor;
         const count=clamp(Math.floor(width/63),2,9);
         const step=roundUp((max-min)/count);
         const ticks=range(Math.ceil(min/step)*step,max,step);
         if (ticks.length && (max-ticks[ticks.length-1])*width/(max-min)<53) ticks.pop();
         ticks.push(max);
-        return ticks;
+        return ticks.map(t=>t/factor);
     }
     function detailTicks(axis,width) {
         const step=roundUp(axis.span/clamp(Math.floor(width/58),2,8));
@@ -424,13 +427,15 @@
             this.locked = true;
             this.select(this.nearest(this.axis(s)),true);
         }
-        set(record, view, zoom) {
+        set(record, view, zoom, distance=this.distance) {
             const approach = view==='approach';
             // Coherent can keep showing the old texture after a same-size
             // repaint, even though the labels and cursor state have changed.
             // Replace only the paint surface. The plot owns focus and input.
-            if (view!==this.view || zoom!==this.zoom || record!==this.record)
-                this.newSurface=true;
+            const same=view===this.view && zoom===this.zoom && record===this.record;
+            if (!same || this.distance!==distance) this.newSurface=true;
+            this.distance=distance;
+            if (same) return this.points.length>0;
             const fresh=!this.record || this.record.id!==record.id;
             if (fresh || view!==this.view || zoom!==this.zoom) this.nav.stop();
             if (fresh) {
@@ -510,11 +515,12 @@
             this.nav.bind(this.upper,this.lower,this.u(current),left,right,this.lowerStart,this.scale);
             const x=this.axis=scale(this.upper.start,this.upper.end,left,right);
             this.x=point=>x(this.u(point));
+            const {unit,factor}=this.distance;
             const ticks=a ? (this.upper.factor>1 ? detailTicks(this.upper,right-left) :
                 range(this.min,0,this.zoom ? .5 : p.w<470 ? 2 : 1)) :
-                distanceTicks(this.upper.start,this.upper.end,right-left);
+                distanceTicks(this.upper,right-left,factor);
             const shared=this.upper===this.lower;
-            const airTicks=shared?ticks:distanceTicks(this.lower.start,this.lower.end,right-left);
+            const airTicks=shared?ticks:distanceTicks(this.lower,right-left,factor);
             const airAxis=shared?x:scale(this.lower.start,this.lower.end,left,right);
             this.airX=point=>airAxis(point.s);
             const yLabel=(y,v,color=muted)=>p.text(v,left-7,y,color,'right');
@@ -542,11 +548,11 @@
             this.place=a?this.approach(layout):this.runway(layout);
             const axisLabels=(levels,map,y)=>{
                 levels.forEach(t=>{
-                    const value=a?String(Math.abs(t)):number(t);
+                    const value=a?String(Math.abs(t)):number(t*factor);
                     p.line(map(t),y,map(t),y+4,grid);
                     p.text(value,map(t),y+17,muted,'center');
                 });
-                p.text(a?'NM':'ft',p.w-5,y+17,muted,'right');
+                p.text(a?'NM':unit,p.w-5,y+17,muted,'right');
             };
             if (!a) axisLabels(ticks,x,split);
             axisLabels(airTicks,airAxis,bottom);
@@ -569,7 +575,8 @@
             const legends=[['Track',cyan]];
             if (!this.zoom && p.w>420) legends.push(['TDZ','#8cc6b7']);
             if (touches.length) legends.push(['TD',green,'dot']);
-            p.title(13,'Plan · ft',legends,this.upper);
+            const {unit,factor}=this.distance;
+            p.title(13,'Plan · '+unit,legends,this.upper);
             verticals(top,split);
             p.clip(left,top,right,split,()=>{
                 p.rect(from,runwayTop,roadWidth,strip,'#293e50');
@@ -594,9 +601,10 @@
                 p.trace(points,this.x,lane,'#101c28',5);
                 p.trace(points,this.x,lane,cyan,2.6);
             });
-            yLabel(runwayTop,'L '+Math.round(half));
+            const edge=unit==='m'?Math.round(width*factor)/2:Math.round(half);
+            yLabel(runwayTop,'L '+edge);
             yLabel(centre,'CL');
-            yLabel(runwayBottom,'R '+Math.round(half));
+            yLabel(runwayBottom,'R '+edge);
             touches.forEach(t=>{
                 if (!this.upper.contains(t.s)) return;
                 p.dot(x(t.s),y(t.d),7,bg);
@@ -673,14 +681,15 @@
             // The X axis uses radial distance to THR, not along-track distance.
             const bound=NM*Math.sin(2.5*Math.PI/180);
             const sector=-axis.min*bound/(axis.factor*axis.factor);
-            const limit=roundUp(extent(shown,v=>Math.abs(v.d)*1.15,Math.max(40,sector)));
+            const {unit,factor}=this.distance;
+            const limit=roundUp(extent(shown,v=>Math.abs(v.d)*1.15,Math.max(40,sector))*factor)/factor;
             const legends=[['Track',cyan]];
             if (-axis.end*bound<=limit) legends.unshift(['±2.5°','#c8d6e4',[4,4]]);
-            p.title(split+29,'CL offset · ft',legends,axis);
+            p.title(split+29,'CL offset · '+unit,legends,axis);
             const y=scale(-limit,limit,lower,bottom);
             verticals(lower,bottom);
             [-limit,0,limit].forEach(v=>{
-                yLabel(y(v),v===0?'CL':(v<0?'L ':'R ')+number(Math.abs(v)));
+                yLabel(y(v),v===0?'CL':(v<0?'L ':'R ')+number(Math.abs(v)*factor));
                 p.line(left,y(v),right,y(v),v?grid:'#8ea5bc',1,v?null:[7,5]);
             });
             p.clip(left,lower,right,bottom,()=>{

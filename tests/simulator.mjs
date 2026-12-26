@@ -19,7 +19,7 @@ function fixtureDir() {
 process.once('exit',()=>{
   for (const dir of temporary) {
     for (const name of fs.readdirSync(dir)) {
-      if (/^threshold-(?:[0-7]\.dat|hz\.txt)$/.test(name)) fs.unlinkSync(dir+'/'+name);
+      if (/^threshold-(?:\d{1,2}\.dat|hz\.txt)$/.test(name)) fs.unlinkSync(dir+'/'+name);
     }
     if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
   }

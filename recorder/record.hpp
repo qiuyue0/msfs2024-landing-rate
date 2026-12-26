@@ -8,7 +8,7 @@
 namespace threshold {
 
 constexpr unsigned maxSamples = 30*60*30; // 30 min even at 30 Hz
-constexpr unsigned historySize = 8;
+constexpr unsigned historySize = 100;
 constexpr unsigned maxContacts = 12;
 
 enum class Kind : unsigned { Approach, Rollout, Landing, Missed, TouchGo };

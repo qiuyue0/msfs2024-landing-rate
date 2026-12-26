@@ -196,7 +196,7 @@ class Recorder {
             (exited || f.gs < 18 || elapsed > 210 || (!runway.valid() && elapsed > 30))) {
             finish(Kind::Landing);
         } else if (!checkpoint && elapsed > 2) {
-            book.write(snapshot()); // retain TD even if the user quits during rollout
+            book.checkpoint(snapshot()); // retain TD even if the user quits during rollout
             checkpoint = true;
         }
     }
@@ -214,10 +214,11 @@ public:
     double effectiveHz = 0;
     bool airborne() const { return hadFrame && !prev.onGround; }
     bool ready() const { return hadFrame; }
-    void configure(unsigned hz, bool popup) {
-        if (hz < 1 || hz > 30 || (hz == book.hz && popup == book.popup)) return;
+    void configure(unsigned hz, bool popup, bool runwayMeters) {
+        if (hz < 1 || hz > 30) return;
         const bool rateChanged = hz != book.hz;
-        book.configure(hz,popup);
+        if (!rateChanged && popup == book.popup && runwayMeters == book.runwayMeters) return;
+        book.configure(hz,popup,runwayMeters);
         if (!rateChanged) return;
         nextSample = hadFrame ? prev.time+1./hz : 0;
         effectiveHz = ticks = 0;

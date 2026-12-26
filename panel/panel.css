@@ -305,10 +305,11 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr .thr-dialog-head { justify-content: space-between; margin-bottom: var(--gap); }
 #thr .thr-dialog-head h2 { font-size: var(--title); margin: 0; font-weight: 600; }
 #thr .thr-dialog-head button { font: calc(28px * var(--s)) var(--text); margin-right: calc(-1 * var(--gap)); }
-#thr .thr-step { justify-content: center; padding: var(--gap) 0 var(--pad); }
+#thr .thr-step { padding: var(--gap) 0 var(--pad); }
+#thr .thr-step span { flex: 1; }
 #thr .thr-step button { font: calc(24px * var(--s)) var(--num); background: rgba(255,255,255,.09); }
 #thr .thr-step button:hover { background: rgba(255,255,255,.2); }
-#thr-frequency { text-align: center; width: calc(140px * var(--s)); font-size: var(--reading); }
+#thr-frequency { text-align: center; width: calc(98px * var(--s)); font-size: var(--title); }
 #thr-presets { display: flex; justify-content: space-between; }
 #thr-presets button { width: 18%; min-width: 0; border: 1px solid var(--rule); }
 #thr-config p { font-size: var(--small); color: var(--muted); margin: var(--gap) 0; line-height: 1.55; }
@@ -317,15 +318,24 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
     background: var(--action); background-image: var(--button-blue);
 }
 #thr-config #thr-apply:hover { color: #254f8b; background: white; }
-#thr #thr-popup {
-    width: 100%; text-align: left; padding: var(--pad) 0; line-height: 1.55;
-    justify-content: space-between; border-top: 1px solid var(--rule); margin-bottom: var(--gap); white-space: normal;
+#thr .thr-distance, #thr-config [role=switch] {
+    display: flex; align-items: center; width: 100%; text-align: left;
+    padding: calc(12px * var(--s)) 0; line-height: 1.45; white-space: normal;
+    justify-content: space-between; border-top: 1px solid var(--rule);
 }
-#thr-popup small { display: block; font-size: var(--small); color: var(--muted); }
-#thr-popup i { width: calc(39px * var(--s)); height: calc(22px * var(--s)); background: #646972; flex-shrink: 0; border-radius: var(--title); }
-#thr-popup i::after { content: ""; display: block; margin: calc(3px * var(--s)); width: var(--body); height: var(--body); border-radius: 50%; background: white; }
-#thr-popup[aria-checked=true] i { background: var(--action); background-image: var(--button-blue); }
-#thr-popup[aria-checked=true] i::after { margin-left: var(--title); background: white; }
+#thr .thr-distance .thr-scale button { min-width: calc(50px * var(--s)); min-height: var(--control); font-size: var(--body); }
+#thr-config small { display: block; font-size: var(--small); color: var(--muted); }
+#thr-config [role=switch] span { margin-right: var(--gap); }
+#thr #thr-popup { margin-bottom: var(--gap); }
+#thr-config [role=switch] i { width: calc(39px * var(--s)); height: calc(22px * var(--s)); background: #646972; flex-shrink: 0; border-radius: var(--title); }
+#thr-config [role=switch] i::after { content: ""; display: block; margin: calc(3px * var(--s)); width: var(--body); height: var(--body); border-radius: 50%; background: white; }
+#thr-config [aria-checked=true] i { background: var(--action); background-image: var(--button-blue); }
+#thr-config [aria-checked=true] i::after { margin-left: var(--title); background: white; }
+#thr.thr-replaying #thr-kind, #thr.thr-replaying #thr-phase { color: #ffd18b; }
+#thr-pages { display: flex; align-items: center; }
+#thr #thr-pages button { font-size: calc(25px * var(--s)); background: rgba(255,255,255,.1); margin: 0; }
+#thr #thr-pages button:enabled:hover { background: var(--action); }
+#thr-page { text-align: center; min-width: calc(94px * var(--s)); font-size: var(--small); }
 #thr-rows button { width: 100%; justify-content: space-between; padding: var(--gap); margin-top: 2px; text-align: left; }
 #thr-rows button[aria-pressed=true] { background: rgba(255,255,255,.16); }
 #thr-rows button b { display: block; font-size: var(--label); }
@@ -335,7 +345,7 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 
 /* Width thresholds are in simulator design units, independent of DPI. */
 #thr.thr-small #thr-history span, #thr.thr-small #thr-anchor, #thr.thr-small .thr-tabs small,
-#thr.thr-narrow #thr-settings span, #thr.thr-narrow #thr-readout>div:nth-child(4) { display: none; }
+#thr.thr-narrow #thr-settings span { display: none; }
 #thr.thr-small #thr-reset { min-width: var(--icon); }
 #thr.thr-small .thr-note { width: 50%; }
 #thr.thr-small .thr-note:nth-child(even) { justify-content: flex-end; }
@@ -355,12 +365,17 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr.thr-narrow .thr-zoom [data-zoom=reset] svg { display: block; }
 #thr.thr-narrow:not(.thr-folded) .thr-symbol { display: none; }
 #thr.thr-narrow .thr-scale button { font-size: var(--small); padding: 0 calc(6px * var(--s)); }
+#thr.thr-narrow #thr-readout { flex-wrap: wrap; }
+#thr.thr-narrow #thr-readout>div { flex: 0 0 33.33%; }
 #thr.thr-narrow #thr-readout b { display: block; }
+#thr.thr-narrow #thr-readout>div:nth-child(n+4) { margin-top: 4px; }
 #thr.thr-narrow .thr-contact button { flex-grow: 1; }
 #thr.thr-narrow #thr-rows button { padding: var(--gap) 2px; }
 #thr.thr-mini { --body: calc(15px * var(--s)); --label: calc(15px * var(--s)); --reading: calc(21px * var(--s)); --pad: var(--gap); }
 #thr.thr-mini .thr-symbol, #thr.thr-mini #thr-toggle span, #thr.thr-mini #thr-time,
-#thr.thr-mini #thr-readout>div:nth-child(5), #thr.thr-mini #thr-count { display: none; }
+#thr.thr-mini #thr-count { display: none; }
+#thr.thr-mini #thr-pages button { min-width: calc(28px * var(--s)); }
+#thr.thr-mini #thr-page { min-width: calc(80px * var(--s)); }
 #thr.thr-mini .thr-tool { min-width: calc(27px * var(--s)); margin-left: 3px; }
 #thr.thr-mini .thr-scale button { padding: 0 calc(4px * var(--s)); }
 #thr.thr-mini .thr-zoom button { min-width: calc(26px * var(--s)); }
@@ -376,8 +391,9 @@ ingame-ui.Dragging #thr.thr-icon #thr-shortcut { cursor: grabbing; }
 #thr.thr-mini .thr-line svg { margin-right: var(--gap); }
 #thr.thr-mini .thr-value { flex-wrap: wrap; }
 #thr.thr-mini .thr-value small { font-size: calc(12px * var(--s)); margin-left: 2px; }
-#thr.thr-mini #thr-notes { display: block; }
-#thr.thr-mini #thr-notes .thr-note { width: 100%; justify-content: space-between; line-height: 1.4; }
+#thr.thr-mini #thr-notes { padding: 4px 0; }
+#thr.thr-mini #thr-notes .thr-note { line-height: 1.45; }
+#thr.thr-mini #thr-notes .thr-note b { margin-left: 4px; }
 #thr.thr-mini .thr-tr>span { font-size: var(--small); padding: 0; }
 #thr.thr-mini .thr-flare-summary>div { font-size: var(--small); }
 #thr.thr-mini .thr-flare-summary b { font-size: var(--body); }

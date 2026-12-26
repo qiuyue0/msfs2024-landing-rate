@@ -18,6 +18,18 @@ try {
     page.on('console',m=>{if(m.type()==='error') console.error(m.text());});
     const locate=selector=>page.locator(selector);
     const click=selector=>locate(selector).click();
+    const watchChart=()=>page.evaluate(()=>{
+        const ctx=CanvasRenderingContext2D.prototype;
+        window.plotText=[];
+        window.previousText=ctx.fillText;
+        ctx.fillText=function(label,x,y,...rest) {
+            if (this.canvas.id==='thr-canvas') {
+                if (this.textAlign==='left' && y===13) window.plotText=[];
+                window.plotText.push({label,x,y,align:this.textAlign,color:this.fillStyle});
+            }
+            return window.previousText.call(this,label,x,y,...rest);
+        };
+    });
     async function checkNavigation(interceptClick) {
         // Exercise the real hit areas without a detour through FLARE. In one
         // host, consume the synthesized click while a profile is showing.
@@ -29,15 +41,8 @@ try {
                 };
                 document.addEventListener('click',window.blockClick,true);
             }
-            window.previousText=CanvasRenderingContext2D.prototype.fillText;
-            CanvasRenderingContext2D.prototype.fillText=function(label,x,y,...rest) {
-                if (this.canvas.id==='thr-canvas') {
-                    if (this.textAlign==='left' && y===13) window.plotText=[];
-                    if (window.plotText) window.plotText.push({label,x,y,align:this.textAlign,color:this.fillStyle});
-                }
-                return window.previousText.call(this,label,x,y,...rest);
-            };
         },interceptClick);
+        await watchChart();
         const step=async(selector,view,range)=>{
             const box=await locate(selector).boundingBox();
             assert.ok(box,selector+' is not visible');
@@ -369,6 +374,126 @@ try {
         await click('[data-view=runway]');
         console.log('Profile zoom, reset, pan, pointer and keyboard checks passed');
     }
+    async function checkDistance() {
+        const fields=()=>locate('#thr-readout b').allTextContents();
+        const marks=()=>page.evaluate(()=>window.plotText.map(t=>t.label));
+        const settings=async unit=>{
+            await click('#thr-settings');
+            await click('[data-distance='+unit+']');
+            await click('#thr-apply');
+            await page.waitForFunction(unit=>document.querySelector('#thr-readout>div:nth-child(4) small').textContent===unit,unit);
+        };
+        assert.deepEqual(await fields(),['1,680 ft','0.0 ft','−139 fpm','L 6.2 ft','+6.4°','131 kt']);
+        await click('#thr-settings');
+        await click('[data-distance=m]');
+        await click('#thr-config [data-dismiss]');
+        assert.equal((await fields())[0],'1,680 ft','Cancel must not apply the selected unit');
+        await watchChart();
+        await page.evaluate(()=>{window.ftSurface=document.querySelector('#thr-canvas');});
+        await settings('m');
+        assert.ok(await page.evaluate(()=>!window.ftSurface.isConnected));
+        assert.match(await locate('#thr-chart-title').textContent(),/3,300 × 60 m/);
+        assert.deepEqual(await fields(),['512 m','0.0 ft','−139 fpm','L 1.9 m','+6.4°','131 kt']);
+        const values=await locate('#thr-notes b').allTextContents();
+        assert.deepEqual(values,['56.0 ft','512 m · 15.5%','2,788 m','1,405 m']);
+        const zone=await marks();
+        for(const label of ['Plan · m','L 30','R 30','AGL · ft','ABS V/S · fpm']) assert.ok(zone.includes(label),label);
+        assert.equal(zone.filter(x=>x==='914').length,2,'Both aligned axes end at 3,000 ft in meters');
+        await locate('ingame-ui').screenshot({path:join(out,'cockpit-runway-m.png')});
+        await click('#thr-full');
+        assert.ok((await marks()).includes('3,300') && (await marks()).includes('914'));
+        await click('#thr-close');
+        await locate('#thr-plot').press('Home');
+        assert.equal((await fields())[4],'+2.0°','Pitch comes from the selected threshold sample');
+        assert.match(await locate('#thr-td').textContent(),/PITCH\+6.4°/,'Header pitch stays at touchdown');
+        await click('#thr-zoom [data-zoom=in]');
+        await settings('ft');
+        assert.equal((await fields())[0],'0 ft');
+        assert.equal((await fields())[4],'+2.0°');
+        assert.ok((await marks()).includes('2×'),'Changing units kept the selected point and zoom');
+        await click('#thr-zoom [data-zoom=reset]');
+        await click('#thr-reset');
+        await click('[data-view=approach]');
+        await settings('m');
+        for(const label of ['Ht above THR · ft','CL offset · m','L 800','R 800','±2.5°','NM','GS · kt'])
+            assert.ok((await marks()).includes(label),label);
+        assert.deepEqual(await fields(),['0.00 NM','56 ft','−570 fpm','L 1.9 m','128 kt']);
+        assert.match(await locate('#thr-chart-title').textContent(),/10 ft/);
+        await click('#thr-close');
+        assert.ok((await marks()).includes('L 200'));
+        await click('#thr-full');
+        await click('[data-view=flare]');
+        assert.match(await locate('#thr-flare-data').textContent(),/AGL ft/);
+        await click('[data-view=runway]');
+        await settings('ft');
+        await page.evaluate(()=>{CanvasRenderingContext2D.prototype.fillText=window.previousText;});
+        console.log('Runway and centerline units, sample pitch and cursor retention passed');
+    }
+    async function checkHistoryAndReplay() {
+        // Connect the packaged manual panel to a full WASM logbook. All
+        // status, paging, settings and report messages cross the real wire.
+        const sim=new Simulator();
+        sim.ask('hz 5');
+        for(let i=0;i<100;i++){
+            sim.event('FlightLoaded');
+            touchdown(sim,{start:.2,fps:10,rate:151+i,zulu:12000+60*i,reverse:i%2===0});
+        }
+        await page.exposeFunction('requestRecorder',command=>sim.ask(command));
+        await page.evaluate(()=>{
+            const link=document.querySelector('ingamepanel-threshold-lr').link;
+            window.previousTx=link.tx;
+            link.tx=async(_topic,cmd)=>{
+                for(const packet of await window.requestRecorder(cmd)) link.receive(packet);
+            };
+            link.poll();
+        });
+        await page.waitForFunction(()=>document.querySelector('#thr-metrics').textContent.includes('−250'));
+        await click('#thr-history');
+        const step=async(selector,range)=>{
+            await click(selector);
+            await page.waitForFunction(range=>document.querySelector('#thr-page').textContent===range,range);
+        };
+        assert.equal(await locate('#thr-page').textContent(),'1–8 / 100');
+        assert.ok(await locate('#thr-newer').isDisabled());
+        for(let i=8;i<100;i+=8) await step('#thr-older',(i+1)+'–'+Math.min(i+8,100)+' / 100');
+        assert.ok(await locate('#thr-older').isDisabled());
+        await step('#thr-newer','89–96 / 100');
+        await step('#thr-older','97–100 / 100');
+        await click('[data-id="1"]');
+        await page.waitForFunction(()=>document.querySelector('#thr-metrics').textContent.includes('−151'));
+        await page.clock.fastForward(2500);
+        assert.match(await locate('#thr-metrics').textContent(),/−151/);
+        await click('#thr-settings');
+        await click('[data-distance=m]');
+        await click('#thr-replay');
+        await locate('ingame-ui').screenshot({path:join(out,'cockpit-settings.png')});
+        await click('#thr-apply');
+        await page.waitForFunction(()=>document.querySelector('#thr-phase').textContent.includes('REC off'));
+        assert.equal(sim.state().phase,'replay');
+        assert.equal(sim.state().runwayMeters,true);
+        assert.equal(await locate('#thr-kind').textContent(),'Replay');
+        assert.match(await locate('#thr-chart-title').textContent(),/3,300 × 60 m/);
+        touchdown(sim,{start:.2,rate:456});
+        await page.clock.fastForward(1600);
+        assert.equal(sim.state().oldest,1);
+        assert.match(await locate('#thr-metrics').textContent(),/−151/);
+        await click('#thr-history');
+        assert.equal(await locate('#thr-page').textContent(),'97–100 / 100');
+        await step('#thr-newer','89–96 / 100');
+        await locate('ingame-ui').screenshot({path:join(out,'cockpit-history.png')});
+        await click('.thr-follow');
+        await page.waitForFunction(()=>document.querySelector('#thr-metrics').textContent.includes('−250'));
+        await click('#thr-settings');
+        assert.equal(await locate('#thr-replay').getAttribute('aria-checked'),'true');
+        await click('#thr-replay');
+        await click('#thr-apply');
+        await page.waitForFunction(()=>document.querySelector('#thr-kind').textContent==='Landing');
+        assert.notEqual(sim.state().phase,'replay');
+        assert.equal(sim.state().runwayMeters,true);
+        await page.evaluate(()=>{document.querySelector('ingamepanel-threshold-lr').link.tx=window.previousTx;});
+        sim.close();
+        console.log('100-entry history, archived selection and Replay mode passed');
+    }
     async function capture(name,width,height) {
         if(width) await page.setViewportSize({width,height});
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
@@ -465,8 +590,13 @@ try {
         },[lo,hi]);
     };
     await inspect(.78,1430,1530);
+    const pitchCell=locate('#thr-readout>div:nth-child(5) b');
+    const flarePitch=await pitchCell.textContent();
+    assert.match(flarePitch,/^\+5\.\d°$/);
     await inspect(.20,5150,5500);
+    assert.equal(await pitchCell.textContent(),'+0.2°','Hover over the plan shows rollout pitch');
     await inspect(.78,1430,1530);
+    assert.equal(await pitchCell.textContent(),flarePitch,'Hover over the profile returns to the flare sample');
     await page.mouse.click(rect.x+rect.width/2,rect.y+.78*rect.height);
     await checkFixedProfile();
     await click('#thr-close');
@@ -600,6 +730,12 @@ try {
             callWasm(event,cmd){
                 window.sent.push(cmd);
                 let response=[];
+                if (cmd.startsWith('config ')) {
+                    const [,hz,popup,meters,replay]=cmd.split(' ');
+                    Object.assign(state,{hz:+hz,popup:popup==='1',runwayMeters:meters==='1',
+                        phase:replay==='1'?'replay':'ready'});
+                    response=[state];
+                }
                 if (cmd==='state' && !window.holdPoll) response=[state];
                 if (cmd.startsWith('get ')) {
                     response=pages[cmd.split(' ')[1]].slice().reverse();
@@ -743,7 +879,8 @@ try {
                 const layout=await locate('.thr-main').evaluate(n=>[n.scrollHeight,n.clientHeight,n.scrollWidth,n.clientWidth]);
                 assert.ok(layout[0]<=layout[1]+1 && layout[2]<=layout[3]+1,tab+' requires scrolling: '+layout);
             }
-        }
+            await checkDistance();
+        } else await checkHistoryAndReplay();
         const box=await locate('#thr-grip').boundingBox();
         const initial=(await locate('ingame-ui').boundingBox()).height;
         await page.mouse.move(box.x+10,box.y+10);

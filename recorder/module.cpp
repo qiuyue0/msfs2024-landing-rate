@@ -15,7 +15,7 @@ struct Module {
     HANDLE sim = 0;
     Nearby nearby;
     Recorder recorder;
-    bool running = true, paused = false, skipGap = false;
+    bool running = true, paused = false, skipGap = false, replay = false;
     bool popupReady = false, popupShown = false;
     unsigned error = 0, frames = 0;
     double retry = 0, lastTime = -1, pauseOffset = 0;
@@ -28,7 +28,7 @@ struct Module {
     }
     void input(Frame f) {
         ++frames;
-        if (!running || paused) return;
+        if (replay || !running || paused) return;
         if (skipGap && lastTime >= 0 && f.time>lastTime) pauseOffset += f.time-lastTime;
         skipGap = false;
         if (lastTime >= 0 && f.time < lastTime) resetFlight();
@@ -53,6 +53,7 @@ struct Module {
                       unsigned(compact.size()+1),FsCommBusBroadcast_JS);
     }
     const char* phase() const {
+        if (replay) return "replay";
         if (!sim) return "disconnected";
         if (!running) return "menu";
         if (paused) return "paused";
@@ -83,24 +84,34 @@ static void request(const char* data, unsigned size, void* context) {
         // are sent to external SimConnect clients.
         char reply[240];
         int n = std::snprintf(reply,sizeof(reply),
-            R"({"name":"Landing Rate","version":"0.1.0","airportQuery":"icao","phase":"%s","hz":%u,"sim":%d,"columns":%u,"frames":%u,"runways":%u,"popupReady":%u,"popupShown":%u,"error":%u})",
+            R"({"name":"Landing Rate","version":"0.1.1","airportQuery":"icao","phase":"%s","hz":%u,"sim":%d,"columns":%u,"frames":%u,"runways":%u,"popupReady":%u,"popupShown":%u,"error":%u})",
             m.phase(), rec.book.hz, m.sim != 0, columnCount, m.frames, unsigned(m.nearby.ends.size()/2),
             unsigned(m.popupReady),unsigned(m.popupShown),m.error);
         if (n>0 && unsigned(n)<sizeof(reply))
             fsCommBusCall("THRESHOLD_LR_HEALTH_V1",reply,unsigned(n+1),FsCommBusBroadcast_SimConnect);
         return;
     }
-    unsigned value, show;
+    unsigned value, show, meters = rec.book.runwayMeters, replay = m.replay;
     if (std::sscanf(cmd,"get %u",&value) == 1 && value) {
         if (value == rec.live.id) { wire::report(rec.snapshot(),send); return; }
-        for (const auto& record : rec.book.history) if (record.info.id == value) {
-            wire::report(record,send);
-            return;
+        Record record;
+        if (rec.book.load(value,record)) wire::report(record,send);
+        else send(R"({"type":"unavailable","id":)"+std::to_string(value)+"}");
+        return;
+    } else if (std::sscanf(cmd,"history %u",&value) == 1) {
+        wire::history(rec,value,send);
+        return;
+    } else if (std::sscanf(cmd,"config %u %u %u %u",&value,&show,&meters,&replay) >= 2) {
+        if (!value || value>30 || show>1 || meters>1 || replay>1) return;
+        if (m.replay != bool(replay)) {
+            // Finish any real rollout before ignoring playback. Both edges
+            // clear airborne samples, so playback cannot bridge into a flight.
+            m.resetFlight();
+            m.replay = replay != 0;
         }
-    } else if (std::sscanf(cmd,"config %u %u",&value,&show) == 2 && show <= 1) {
-        rec.configure(value,show != 0);
+        rec.configure(value,show != 0,meters != 0);
     } else if (std::sscanf(cmd,"hz %u",&value) == 1) {
-        rec.configure(value,rec.book.popup);
+        rec.configure(value,rec.book.popup,rec.book.runwayMeters);
     } else if (std::strcmp(cmd,"state") != 0) return;
     wire::status(rec,m.phase(),m.nearby.ends.size()/2,m.error,send);
 }

@@ -51,7 +51,7 @@ static void CALLBACK receive(SIMCONNECT_RECV* packet, DWORD size, void*) {
             installed = strstr(msg,"\"name\":\"Landing Rate\"") && strstr(msg,"\"sim\":1")
                 && strstr(msg,expected) && strstr(msg,"\"error\":0");
             current = installed && strstr(msg,"\"airportQuery\":\"icao\"") &&
-                strstr(msg,"\"version\":\"0.1.0\"") && strstr(msg,"\"runways\":");
+                strstr(msg,"\"version\":\"0.1.1\"") && strstr(msg,"\"runways\":");
         }
         break;
     }
@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
     printf("Frames=%u dt=%.3fs, airports=%u runways=%u ends=%u errors=%u\n",
            frames, frames ? last-start : 0, lists, runways, ends, errors);
     if (!installed) puts("No healthy Landing Rate WASM reply.");
-    if (replied && !current) puts("In-memory recorder did not report a healthy version 0.1.0 and ICAO reader.");
+    if (replied && !current) puts("In-memory recorder did not report a healthy version 0.1.1 and ICAO reader.");
     if (!flying && (!frames || !lists)) puts("Menu: live aircraft / nearby airports still require a flight.");
     return errors || !current || !done || !runways || ends != 2 * runways ||
         flying < 0 || (flying && (!frames || !lists));

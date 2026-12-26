@@ -21,6 +21,7 @@ Set-Content -LiteralPath "$root\build\ThresholdLRNotice.html" -Value $notice -En
 $files = [ordered]@{
     'InGamePanels/ThresholdLR.spb' = 'sdk/compiled/ThresholdLR.spb'
     'InGamePanels/ThresholdLRNotice.spb' = 'sdk/compiled/ThresholdLRNotice.spb'
+    "$panel/LICENSE.txt" = 'LICENSE'
     "$panel/ThresholdLRNotice.html" = 'build/ThresholdLRNotice.html'
     'modules/Threshold.wasm' = 'build/Threshold.wasm'
     'html_ui/icons/toolbar/ICON_TOOLBAR_THRESHOLD_LR.svg' = 'assets/ICON_TOOLBAR_THRESHOLD_LR.svg'

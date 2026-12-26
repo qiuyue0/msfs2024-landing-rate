@@ -59,17 +59,34 @@ inline void summary(std::string& s, const Summary& h, bool full, std::optional<d
     s += '}';
 }
 
-inline void status(const Recorder& rec, const char* phase, size_t runways, unsigned error, Send send) {
-    std::string s;
-    format(s,R"({"type":"state","phase":"%s","hz":%u,"actual":%.1f,"active":%u,"runways":%u,"storage":%s,"popup":%s,"error":%u,"list":[)",
-           phase,rec.book.hz,rec.effectiveHz,rec.live.id,unsigned(runways),
-           rec.book.storeOK ? "true" : "false",rec.book.popup ? "true" : "false",error);
-    if (rec.live.id) summary(s,rec.live,false);
-    for (auto& r : rec.book.history) {
-        if (s.back() != '[') s += ',';
-        summary(s,r.info,false);
+// Keep the normal one-second poll small. Older pages are requested only
+// when browsing history, never by the background recorder or summary card.
+inline void entries(std::string& s, const Recorder& rec, unsigned offset) {
+    constexpr unsigned batch = 8;
+    const unsigned live = rec.live.id ? 1 : 0;
+    const unsigned total = unsigned(rec.book.history.size()) + live;
+    const unsigned oldest = rec.book.history.empty() ? 0 : rec.book.history.back().info.id;
+    format(s,R"(,"total":%u,"oldest":%u,"offset":%u,"list":[)",total,oldest,offset);
+    for (unsigned i=offset; i<total && i-offset<batch; ++i) {
+        if (i!=offset) s += ',';
+        summary(s,live && i==0 ? rec.live : rec.book.history[i-live].info,false);
     }
     s += "]}";
+}
+
+inline void history(const Recorder& rec, unsigned offset, Send send) {
+    std::string s = R"({"type":"history")";
+    entries(s,rec,offset);
+    send(s);
+}
+
+inline void status(const Recorder& rec, const char* phase, size_t runways, unsigned error, Send send) {
+    std::string s;
+    format(s,R"({"type":"state","phase":"%s","hz":%u,"actual":%.1f,"active":%u,"runways":%u,"storage":%s,"popup":%s,"runwayMeters":%s,"error":%u)",
+           phase,rec.book.hz,rec.effectiveHz,rec.live.id,unsigned(runways),
+           rec.book.storeOK ? "true" : "false",rec.book.popup ? "true" : "false",
+           rec.book.runwayMeters ? "true" : "false",error);
+    entries(s,rec,0);
     send(s);
 }
 

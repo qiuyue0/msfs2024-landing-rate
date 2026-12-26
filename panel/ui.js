@@ -1,10 +1,13 @@
 (function () {
     'use strict';
     const NM=1852/.3048;
+    // Only horizontal runway distances and centerline offsets change units.
+    const distances={ft:{unit:'ft',factor:1},m:{unit:'m',factor:.3048}};
     const kinds={ landing:'Landing', missed:'Go-around', touchgo:'Touch & Go', approach:'Approach', rollout:'Rollout' };
     const phases={
         ready:'Ready', airborne:'Ready', approach:'REC · APP', rollout:'REC · Rollout',
-        waiting:'Waiting for data', menu:'Main menu', paused:'Paused', disconnected:'SimConnect offline'
+        waiting:'Waiting for data', menu:'Main menu', paused:'Paused', disconnected:'SimConnect offline',
+        replay:'Replay · REC off'
     };
     const show=(node,visible)=>{ node.hidden=!visible; };
     const text=(node,value)=>{ if (node.textContent!==value) node.textContent=value; };
@@ -35,17 +38,18 @@
         (unit?'<small>'+unit+'</small>':'')+'</div>'+
         (extra?'<div class="thr-extra">'+extra+'</div>':'')+'</div>';
     const note=(name,value)=>'<div class="thr-note">'+name+'<b>'+value+'</b></div>';
-    const cell=(name,value,unit)=>'<div><span>'+name+'</span><b>'+value+' <small>'+unit+'</small></b></div>';
+    const cell=(name,value,unit)=>'<div><span>'+name+'</span><b>'+value+
+        (unit?' <small>'+unit+'</small>':'')+'</b></div>';
     const metric=(label,value)=>'<div>'+label+'<b>'+value+'</b></div>';
 
-    function summary(r) {
+    function summary(r,distance) {
         const td=r.touches[0], path=r.path;
         if (!td) {
             const p=path[path.length-1];
             if (!p) return '';
             const past=p.s>=0;
             const low=path.reduce((n,v)=>Math.min(n,v.h),Infinity);
-            return field(past?'Past THR':'To THR',past?str(p.s):str(Math.hypot(p.s,p.d)/NM,2),past?'ft':'NM',
+            return field(past?'Past THR':'To THR',past?str(p.s*distance.factor):str(Math.hypot(p.s,p.d)/NM,2),past?distance.unit:'NM',
                          r.kind==='missed'?'No TD':'Recording',true)+
                 field('AGL',str(p.h),'ft','Min '+str(low)+' ft')+
                 field('V/S',sign(p.vs),'fpm','Pitch '+sign(p.pitch,1)+'°')+
@@ -103,12 +107,12 @@
     }
 
     class Panel {
-        constructor(root, choose, setHz) {
+        constructor(root, choose, configure, fetchHistory) {
             this.root=root;
             const get=id=>root.querySelector('#thr-'+id);
             this.get=get;
             this.select=choose;
-            this.setHz=setHz;
+            this.distance=distances.ft;
             this.zoom={runway:true,approach:false};
             this.view='runway';
             this.dialog='';
@@ -116,6 +120,8 @@
             this.state=null;
             this.follow=true;
             this.selection=0;
+            this.pinned=null;
+            this.page=null;
             this.connected=false;
             this.folded=true;
             this.scale=1;
@@ -137,6 +143,12 @@
             get('reset').addEventListener('click',()=>this.graph.reset());
             get('settings').addEventListener('click',()=>this.open('config'));
             get('history').addEventListener('click',()=>this.open('book'));
+            get('newer').addEventListener('click',()=>{
+                const start=this.page.offset-this.state.list.length;
+                if (start>0) fetchHistory(start);
+                else this.showPage(this.state);
+            });
+            get('older').addEventListener('click',()=>fetchHistory(this.page.offset+this.page.list.length));
             root.querySelectorAll('[data-dismiss]').forEach(b=>b.addEventListener('click',()=>this.close()));
             get('shade').addEventListener('click',e=>{if(e.target===get('shade')) this.close();});
             root.addEventListener('keydown',ev=>{
@@ -145,11 +157,14 @@
             get('plus').addEventListener('click',()=>this.adjust(this.draft+1));
             get('minus').addEventListener('click',()=>this.adjust(this.draft-1));
             root.querySelectorAll('[data-hz]').forEach(b=>b.addEventListener('click',()=>this.adjust(+b.getAttribute('data-hz'))));
+            this.unitButtons=Array.from(root.querySelectorAll('[data-distance]'));
+            this.unitButtons.forEach(b=>bindChoice(b,()=>this.setDistance(b.getAttribute('data-distance'))));
             get('apply').addEventListener('click',()=>{
-                this.setHz(this.draft,this.showPopup);
+                configure(this.draft,this.showPopup,this.draftUnit==='m',this.replay);
                 this.close();
             });
             get('popup').addEventListener('click',()=>this.setPopup(!this.showPopup));
+            get('replay').addEventListener('click',()=>this.setReplay(!this.replay));
             get('settings').disabled=true;
             get('history').disabled=true;
             this.resize();
@@ -157,6 +172,14 @@
         setPopup(value) {
             this.showPopup=value;
             this.get('popup').setAttribute('aria-checked',String(value));
+        }
+        setReplay(value) {
+            this.replay=value;
+            this.get('replay').setAttribute('aria-checked',String(value));
+        }
+        setDistance(unit) {
+            this.draftUnit=unit;
+            this.unitButtons.forEach(b=>pressed(b,b.getAttribute('data-distance')===unit));
         }
         fold(value) {
             this.close();
@@ -189,15 +212,21 @@
             }
             this.refreshHeading();
         }
+        selectedItem() {
+            if (!this.state) return null;
+            return this.state.list.find(r=>r.id===this.selection) ||
+                (this.pinned && this.pinned.id===this.selection ? this.pinned : null);
+        }
         refreshHeading() {
             const s=this.state;
-            const item=s && s.list.find(r=>r.id===this.selection);
+            const item=this.selectedItem();
             const g=this.get;
             text(g('airport'),item && item.airport ? place(item) : 'Landing Rate');
             show(g('runway'),!!(item && item.rwy));
             text(g('runway'),item?safeCode(item.rwy):'');
             const label=item?kinds[item.kind]:'Ready';
-            text(g('kind'),this.folded?window.ThresholdLRCard.label(item,label):label);
+            const replay=s && s.phase==='replay';
+            text(g('kind'),replay?'Replay':this.folded?window.ThresholdLRCard.label(item,label):label);
             text(g('time'),item?time(item.zulu):'');
             if (!this.folded) return;
             const phase=this.connected && s ? phases[s.phase] : g('phase').textContent;
@@ -234,9 +263,11 @@
             show(g('book'),name==='book');
             show(g('config'),name==='config');
             g(name==='book'?'history':'settings').setAttribute('aria-expanded','true');
-            if (name==='book') this.history();
+            if (name==='book') this.showPage(!this.follow && this.page && this.page.offset?this.page:this.state);
             else {
                 this.adjust(this.state.hz);
+                this.setDistance(this.distance.unit);
+                this.setReplay(this.state.phase==='replay');
                 this.setPopup(this.state.popup!==false);
             }
             g(name).querySelector('[data-dismiss]').focus();
@@ -257,9 +288,18 @@
             g('plus').disabled=this.draft===30;
             this.root.querySelectorAll('[data-hz]').forEach(b=>pressed(b,+b.getAttribute('data-hz')===this.draft));
         }
-        history() {
+        showPage(page) {
+            if (this.dialog!=='book') return;
+            if (page.offset && (page.total!==this.state.total || page.oldest!==this.state.oldest || !page.list.length))
+                page=this.state;
+            if (!this.page || this.page.offset!==page.offset) this.get('book').scrollTop=0;
+            this.page=page;
             const rows=this.get('rows');
-            const data=this.state.list;
+            const data=page.list, start=page.offset||0, end=start+data.length;
+            show(this.get('pages'),page.total>this.state.list.length);
+            text(this.get('page'),(start+1)+'–'+end+' / '+page.total);
+            this.get('newer').disabled=!start;
+            this.get('older').disabled=end>=page.total;
             let html=this.follow?'':'<button class="thr-follow" data-id="0">Follow latest</button>';
             data.forEach(r=>{
                 const active=r.id===this.selection;
@@ -275,6 +315,7 @@
                 const id=+button.getAttribute('data-id');
                 this.follow=!id || id===this.state.list[0].id;
                 this.selection=id||this.state.list[0].id;
+                this.pinned=this.follow?null:this.page.list.find(r=>r.id===id);
                 this.close();
                 this.select(this.selection);
             }));
@@ -300,6 +341,9 @@
             if (this.folded && current && current.kind==='rollout' && next &&
                 current.id===next.id && current.rev>next.rev) s.list[0]=current;
             this.state=s;
+            const previous=this.distance;
+            if (typeof s.runwayMeters==='boolean') this.distance=s.runwayMeters?distances.m:distances.ft;
+            this.root.classList.toggle('thr-replaying',s.phase==='replay');
             g('settings').disabled=false;
             g('apply').disabled=false;
             g('history').disabled=!s.list.length;
@@ -310,17 +354,30 @@
             if (s.phase==='waiting' && s.error) label+=' · Error '+s.error;
             g('phase').classList.toggle('thr-warning',!s.storage || ['disconnected','paused','waiting'].indexOf(s.phase)>=0);
             text(g('phase'),label);
-            if (!s.list.some(r=>r.id===this.selection)) this.follow=true;
+            // The regular state poll carries only the first page. Keep the
+            // selected older report until its slot actually rolls out.
+            if (this.pinned && (!s.oldest || this.pinned.id<s.oldest)) this.pinned=null;
+            if (!this.selectedItem()) this.follow=true;
             if (this.follow) this.selection=s.list.length?s.list[0].id:0;
-            if (this.dialog==='book') this.history();
+            if (this.dialog==='book') {
+                if (!s.list.length) this.close();
+                else this.showPage(this.page && this.page.offset?this.page:s);
+            }
             this.refreshHeading();
+            // Settings do not change a saved flight's revision. Repaint the
+            // cached report without downloading the track or changing history.
+            if (previous!==this.distance && this.record && this.record.id===this.selection)
+                this.display(this.record);
             if (!this.selection) {
                 this.record=null;
                 show(g('wait'),true); show(g('detail'),false);
                 text(g('airport'),'Landing Rate'); show(g('runway'),false);
-                text(g('kind'),'Ready'); text(g('time'),'');
+                text(g('kind'),s.phase==='replay'?'Replay':'Ready'); text(g('time'),'');
                 text(g('count'),s.runways?'Nearby: '+s.runways+' runways':'');
-                if (s.phase==='disconnected') {
+                if (s.phase==='replay') {
+                    text(g('empty-title'),'Replay mode');
+                    text(g('empty-caption'),'Turn off Replay mode in Settings to resume recording.');
+                } else if (s.phase==='disconnected') {
                     text(g('empty-title'),'Waiting for SimConnect');
                     text(g('empty-caption'),'Reconnecting…');
                 } else if (s.phase==='waiting' || s.phase==='menu') {
@@ -340,6 +397,12 @@
             text(g('empty-caption'),'');
             text(g('count'),'');
         }
+        missingReport() {
+            this.record=null;
+            this.loading();
+            text(this.get('empty-title'),'Track unavailable');
+            text(this.get('empty-caption'),'Open History to select another approach.');
+        }
         display(r) {
             const g=this.get;
             const change=!this.record || this.record.id!==r.id;
@@ -353,7 +416,7 @@
             this.refreshHeading();
             text(g('count'),str(r.samples)+' pts · '+r.hz+' Hz');
             g('metrics').classList.toggle('thr-inbound',!r.touches.length);
-            const html=summary(r);
+            const html=summary(r,this.distance);
             if (this.metrics!==html) {g('metrics').innerHTML=html; this.metrics=html;}
             const data=tdData(r);
             show(g('td'),!!data);
@@ -391,8 +454,8 @@
             text(g('full'),app?'8 NM':'Full RWY'); text(g('close'),app?'2 NM':'TD zone');
             g('close').disabled=app?!r.path.some(p=>p.s<=0&&Math.hypot(p.s,p.d)<2*NM):r.length<=3000;
             let zoom=this.zoom[this.view] && !g('close').disabled;
-            if (!this.graph.set(r,this.view,zoom)) {
-                if (!zoom || !this.graph.set(r,this.view,false))
+            if (!this.graph.set(r,this.view,zoom,this.distance)) {
+                if (!zoom || !this.graph.set(r,this.view,false,this.distance))
                     return this.unavailable('No samples','No track in this range.');
                 zoom=false;
             }
@@ -402,7 +465,9 @@
             text(g('anchor'),anchor);
             g('reset').setAttribute('aria-label','Jump to '+anchor);
             const first=r.path[0], last=r.path[r.path.length-1];
-            const length=str(r.length)+' × '+str(r.width)+' ft';
+            const {unit,factor}=this.distance;
+            const distance=feet=>str(feet*factor)+' '+unit;
+            const length=str(r.length*factor)+' × '+distance(r.width);
             const over=r.path.find(v=>v.s===0);
             g('chart-title').innerHTML=app?'<b>'+(over?'THR elev.':'RWY elev.')+'</b>'+str(r.elevation)+' ft':'<b>RWY</b>'+length;
             const entry=note('TCH',over?str(over.h,1)+' ft':'—');
@@ -412,9 +477,9 @@
                     note('THR GS',over?str(over.gs)+' kt':'—');
             } else {
                 const pct=td?' · '+str(100*td.s/r.length,1)+'%':'';
-                notes.innerHTML=entry+note('TD',td?str(td.s)+' ft'+pct:'—')+
-                    note('RWY left',td?str(r.length-td.s)+' ft':'—')+
-                    note('Rollout',td?str(Math.max(0,last.s-td.s))+' ft':'—');
+                notes.innerHTML=entry+note('TD',td?distance(td.s)+pct:'—')+
+                    note('RWY left',td?distance(r.length-td.s):'—')+
+                    note('Rollout',td?distance(Math.max(0,last.s-td.s)):'—');
                 if (r.touches.length>1) {
                     const links=document.createElement('div');
                     links.className='thr-contact';
@@ -433,10 +498,12 @@
         readout(p,approach,r) {
             const atTD=!approach && r.touches.find(c=>Math.abs(p.t-c.t)<.006);
             const vs=atTD?atTD.vs:p.vs;
-            const html=cell(approach?'To THR':'Pos.',approach?str(Math.abs(this.graph.u(p)),2):str(p.s),approach?'NM':'ft')+
+            const {unit,factor}=this.distance;
+            const html=cell(approach?'To THR':'Pos.',approach?str(Math.abs(this.graph.u(p)),2):str((atTD?atTD.s:p.s)*factor),approach?'NM':unit)+
                 cell(approach?'Ht':'AGL',approach?str(p.msl-r.elevation):str(p.h,1),'ft')+
                 cell('ABS V/S',sign(vs),'fpm')+
-                cell('CL dev.',deviation(p.d),'ft')+
+                cell('CL dev.',deviation(p.d*factor),unit)+
+                (approach?'':cell('Pitch',sign(p.pitch,1)+'°'))+
                 cell(approach?'GS':'IAS',str(approach?p.gs:p.ias),'kt');
             if (this.lastReadout!==html) {this.get('readout').innerHTML=html;this.lastReadout=html;}
             return this.get('readout').textContent;
